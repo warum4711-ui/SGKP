@@ -159,7 +159,7 @@ function squadsOf(mid){
 /* ---------------- Wertung ---------------- */
 function evalShooter(s, m){
   const P = PROG[m.prog]; const dgs = [];
-  for(let dg=1; dg<=(m.maxDg||3); dg++){
+  for(let dg=1; dg<=(m.maxDg||2); dg++){
     const r = resultOf(s.id, dg);
     if(r && (filled(r.p) || filled(r.d))){
       const p = sum(r.p), d = sum(r.d);
@@ -231,16 +231,16 @@ setInterval(()=>{ if(stationURL() && !document.hidden) doSync(); }, 6000);
 
 /* ---------------- Render-Gerüst ---------------- */
 const VIEWS = [
-  ['bewerbe','Bewerbe'],['teilnehmer','Teilnehmer & Einteilung'],['listen','Teilnehmerlisten'],['halle','Halle / Eingabe'],
+  ['bewerbe','Bewerbe'],['kassa','Kassa'],['teilnehmer','Teilnehmer & Einteilung'],['listen','Teilnehmerlisten'],['halle','Halle / Eingabe'],
   ['ergebnisse','Ergebnisse'],['urkunden','Urkunden'],['jahr','Jahreswertung'],['regeln','Regeln'],['abgleich','Abgleich & Einstellungen']
 ];
-const NEED_MATCH = ['teilnehmer','listen','halle','ergebnisse','urkunden'];
+const NEED_MATCH = ['kassa','teilnehmer','listen','halle','ergebnisse','urkunden'];
 function render(){
   const m = curMatch();
   if(NEED_MATCH.includes(LOCAL.view) && !m) LOCAL.view = 'bewerbe';
   $('#matchName').textContent = m ? (m.name + ' · ' + deDate(m.datum) + ' · ' + PROG[m.prog].name) : 'kein Bewerb gewählt';
   $('#tabs').innerHTML = VIEWS.map(([k,t]) => `<button data-view="${k}" class="${LOCAL.view===k?'act':''}" ${NEED_MATCH.includes(k)&&!m?'disabled':''}>${t}</button>`).join('');
-  const fn = {bewerbe:vBewerbe, teilnehmer:vTeilnehmer, listen:vListen, halle:vHalle, ergebnisse:vErgebnisse, urkunden:vUrkunden, jahr:vJahr, regeln:vRegeln, abgleich:vAbgleich}[LOCAL.view];
+  const fn = {bewerbe:vBewerbe, kassa:vKassa, teilnehmer:vTeilnehmer, listen:vListen, halle:vHalle, ergebnisse:vErgebnisse, urkunden:vUrkunden, jahr:vJahr, regeln:vRegeln, abgleich:vAbgleich}[LOCAL.view];
   $('#main').innerHTML = fn(m);
   if(LOCAL.view === 'abgleich') drawQR();
   setSync(syncState);
@@ -276,7 +276,7 @@ function matchForm(m){
   return `<div class="modal"><div class="box"><h2>${m.id?'Bewerb bearbeiten':'Neuer Bewerb'}</h2>
   <div class="row"><label class="f grow">Bewerbsname<input id="fName" value="${esc(m.name)}"></label><label class="f">Datum<input type="date" id="fDatum" value="${esc(m.datum)}"></label></div>
   <div class="row" style="margin-top:8px"><label class="f grow">Bewerb / Programm<select id="fProg">${P}</select></label>
-    <label class="f">Durchgänge je Schütze (1. Serie + Nachkauf)<select id="fDg">${[1,2,3,4,5].map(n=>`<option ${ (m.maxDg||3)==n?'selected':''}>${n}</option>`).join('')}</select></label></div>
+    <label class="f">Starts je Schütze (1. Start + Nachkauf)<select id="fDg">${[1,2,3,4,5].map(n=>`<option ${ (m.maxDg||2)==n?'selected':''}>${n}</option>`).join('')}</select></label></div>
   <div class="row" style="margin-top:8px"><label class="f grow">Bewerbskürzel (Deckblatt/Listen)<input id="fKurz" value="${esc(m.kurz)}"></label><label class="f grow">Kaliber (Deckblatt)<input id="fKal" value="${esc(m.kaliber)}"></label>
     <label class="chk" style="margin-top:14px"><input type="checkbox" id="fJw" ${m.jw===false?'':'checked'}> zählt zur Jahreswertung</label></div>
   <h3 style="margin-top:12px">Funktionäre (Seite 2 der Ergebnisliste)</h3>
@@ -287,7 +287,7 @@ function matchForm(m){
   </div></div>`;
 }
 function defaultMatch(){
-  return {name:'', datum:new Date().toISOString().slice(0,10), prog:'halb', maxDg:3, kurz:'FFWGK-SGKP', kaliber:'9mm Para bis .45 ACP', jw:true,
+  return {name:'', datum:new Date().toISOString().slice(0,10), prog:'halb', maxDg:2, kurz:'FFWGK-SGKP', kaliber:'9mm Para bis .45 ACP', jw:true,
     leiterF:'Obmann', leiterN:'Benno Kopinits', edv:'Frieder Schuschnig',
     richter:'Bernd Traub\nJohann Voboril\nHeinz Pribitzer\nSteffi Schuschnig\nErnst Koglbauer\nRoland Weiss\nGerhard Fuchs\nBernd Lukschu'};
 }
@@ -347,6 +347,37 @@ function showImportResult(m, r){
   <p class="mut">Klassen wurden aus der Compsign-Klasse übernommen. Bitte in „Teilnehmer &amp; Einteilung“ prüfen und bei Bedarf ausbessern.</p>
   <div class="row"><span class="grow"></span><button class="btn" data-act="closeModal">OK</button></div></div></div>`);
 }
+
+/* ---------------- Ansicht: Kassa ---------------- */
+let kaFilter = '', kaOnlyOpen = false;
+function hallCount(m, s, h){ return shootersOf(m.id).filter(o => sqKey(o) === sqKey(s) && o.halle === h).length; }
+function vKassa(m){
+  const sh = shootersOf(m.id).filter(s => !s.ak || true);
+  const f = norm(kaFilter);
+  const list = sh.filter(s => (!f || norm(s.nach+' '+s.vor+' '+s.verein).includes(f)) && (!kaOnlyOpen || !s.paid))
+    .sort((a,b)=>coll.compare(a.nach,b.nach)||coll.compare(a.vor,b.vor));
+  const paid = sh.filter(s=>s.paid), starts = paid.reduce((x,s)=>x+(+s.starts||1),0);
+  const fee = +m.startgeld || 0;
+  return `<div class="card"><div class="row"><h2 class="grow">Kassa</h2>
+     <label class="f">Startgeld je Start (€)<input type="number" step="0.5" data-act="setFee" value="${fee||''}" style="width:110px" placeholder="optional"></label></div>
+   <div class="kpi" style="margin:4px 0 10px"><div><b>${paid.length} / ${sh.length}</b>bezahlt</div><div><b>${starts}</b>Starts bezahlt</div>${fee?`<div><b>${(starts*fee).toLocaleString('de-AT',{style:'currency',currency:'EUR'})}</b>Summe</div>`:''}</div>
+   <div class="row"><input id="kaSearch" placeholder="Schützen suchen (Name tippen)…" value="${esc(kaFilter)}" data-act="kaFilter" class="grow" style="font-size:20px;min-height:48px">
+     <label class="chk"><input type="checkbox" data-act="kaOpen" ${kaOnlyOpen?'checked':''}> nur offene</label>
+     <button class="btn sec" data-act="addShooter">+ Nachmeldung</button></div></div>
+  <div class="card" style="padding:4px"><div class="scroll" style="max-height:none"><table class="t ka">
+   <tr><th>Name</th><th>Kl.</th><th>Startzeit</th><th class="c">Starts</th><th class="c">bezahlt</th><th class="c">Halle</th><th class="c">Stand</th></tr>
+   ${list.map(s => { const n = +s.starts || 1; const q = sqKey(s);
+     const h3 = hallCount(m,s,'3'), h4 = hallCount(m,s,'4');
+     return `<tr style="${s.paid?'background:#eaf7ef':''}">
+      <td><span class="link" data-act="openShooter" data-id="${s.id}" style="font-size:17px"><b>${esc(s.nach)}</b> ${esc(s.vor)}</span><div class="mut">${esc(clubShort(s.verein))}</div></td>
+      <td>${klOf(s,m)}</td><td class="mut">${esc(sqShort(s))}</td>
+      <td class="c"><span class="seg">${[1,2].map(k=>`<button class="btn sm ${n===k?'':'sec'}" data-act="setStarts" data-id="${s.id}" data-n="${k}">${k}</button>`).join('')}</span></td>
+      <td class="c"><input type="checkbox" class="big" data-act="setPaid" data-id="${s.id}" ${s.paid?'checked':''}></td>
+      <td class="c"><span class="seg">${['3','4'].map(h=>`<button class="btn sm ${s.halle===h?'':'sec'}" data-act="setHalleBtn" data-id="${s.id}" data-h="${h}" title="${h==='3'?h3:h4}/6 belegt">${h}<small style="opacity:.7"> ${h==='3'?h3:h4}/6</small></button>`).join('')}</span></td>
+      <td class="c"><select data-act="setStand" data-id="${s.id}"><option value="">–</option>${[1,2,3,4,5,6].map(k=>`<option ${String(s.stand)===String(k)?'selected':''}>${k}</option>`).join('')}</select></td></tr>`; }).join('') || `<tr><td colspan="7" class="empty">Kein Treffer – „+ Nachmeldung“ legt den Schützen neu an.</td></tr>`}
+  </table></div></div>`;
+}
+function freeStand(m, s, h){ const used = new Set(shootersOf(m.id).filter(o=>o.id!==s.id && sqKey(o)===sqKey(s) && o.halle===h).map(o=>+o.stand).filter(Boolean)); for(let i=1;i<=6;i++) if(!used.has(i)) return String(i); return ''; }
 
 /* ---------------- Ansicht: Teilnehmer & Einteilung ---------------- */
 let tnFilter = '';
@@ -424,7 +455,7 @@ function readShooterForm(s, m){
 /* ---------------- Eingabetabelle ---------------- */
 function entryTable(s, m, compact){
   const P = PROG[m.prog]; const ev = evalShooter(s, m);
-  const shown = Math.min(m.maxDg||3, Math.max(1, ev.dgs.length ? Math.max(...ev.dgs.map(d=>d.dg)) : 1) + (MORE[s.id]||0));
+  const shown = Math.min(Math.max(m.maxDg||2, +s.starts||1), Math.max(+s.starts||1, ev.dgs.length ? Math.max(...ev.dgs.map(d=>d.dg)) : 1) + (MORE[s.id]||0));
   let h = `<table class="ent"><tr><th></th>${Array.from({length:P.n},(_,i)=>`<th>${i+1}</th>`).join('')}<th>Σ</th><th>DG</th></tr>`;
   for(let dg=1; dg<=shown; dg++){
     const r = resultOf(s.id, dg) || {}; const e = ev.dgs.find(x=>x.dg===dg);
@@ -439,7 +470,7 @@ function entryTable(s, m, compact){
     if(dg < shown) h += `<tr class="sep"><td colspan="${P.n+3}"></td></tr>`;
   }
   h += `</table>`;
-  if(shown < (m.maxDg||3)) h += `<button class="btn sm sec" style="margin-top:4px" data-act="moreDg" data-id="${s.id}">+ ${shown+1}. Durchgang (Nachkauf)</button>`;
+  if(shown < (m.maxDg||2)) h += `<button class="btn sm sec" style="margin-top:4px" data-act="moreDg" data-id="${s.id}">+ ${shown+1}. Start (Nachkauf)</button>`;
   return h;
 }
 function onScoreInput(inp){
@@ -484,8 +515,9 @@ function vHalle(m){
 }
 function shooterCard(s, m){
   const ev = evalShooter(s,m);
-  return `<div class="sc"><div class="hd"><span class="st">${s.stand?'Stand '+esc(s.stand):'Stand –'}</span><span class="nm" data-act="openShooter" data-id="${s.id}">${esc(s.nach)} ${esc(s.vor)}</span>
-    <span class="badge">${klOf(s,m)}</span><span class="mut">${esc(clubShort(s.verein))}</span><span class="tot" data-tot="${s.id}">${ev.best?ev.tot:'–'}</span></div>
+  return `<div class="sc"><div class="hd"><select class="st" data-act="setStand" data-id="${s.id}" title="Stand">${['',1,2,3,4,5,6].map(k=>`<option value="${k}" ${String(s.stand||'')===String(k)?'selected':''}>${k?'Stand '+k:'Stand –'}</option>`).join('')}</select>
+    <button class="btn sm sec" data-act="mvStand" data-id="${s.id}" data-d="-1" title="nach vorne">▲</button><button class="btn sm sec" data-act="mvStand" data-id="${s.id}" data-d="1" title="nach hinten">▼</button><span class="nm" data-act="openShooter" data-id="${s.id}">${esc(s.nach)} ${esc(s.vor)}</span>
+    <span class="badge">${klOf(s,m)}</span>${s.paid?'':'<span class="badge warn">nicht bezahlt</span>'}<span class="mut">${esc(clubShort(s.verein))}</span><span class="tot" data-tot="${s.id}">${ev.best?ev.tot:'–'}</span></div>
     ${entryTable(s,m,true)}</div>`;
 }
 function openShooter(id){
@@ -503,7 +535,7 @@ function openShooter(id){
 /* ---------------- Ansicht: Ergebnisse ---------------- */
 let erTab = 'G';
 function vErgebnisse(m){
-  const P = PROG[m.prog]; const dg = m.maxDg||3; const ties = tiedTotals(m);
+  const P = PROG[m.prog]; const dg = m.maxDg||2; const ties = tiedTotals(m);
   const avail = KL.filter(k => ranking(m,k).length);
   const list = erTab === 'G' ? ranking(m) : ranking(m, erTab);
   const missing = shootersOf(m.id).filter(s => !s.ak && !evalShooter(s,m).best).length;
@@ -681,7 +713,7 @@ function funktionaere(m){
    <div class="sm">Irrtum vorbehalten.</div><img class="sig" src="${IMG.sig}" style="width:178mm"></div>`);
 }
 function ergListe(m, kl){
-  const P = PROG[m.prog]; const dg = m.maxDg||3; const ties = tiedTotals(m);
+  const P = PROG[m.prog]; const dg = m.maxDg||2; const ties = tiedTotals(m);
   const list = kl === 'G' ? ranking(m) : ranking(m, kl);
   const P1 = 40, PN = 46; const chunks = []; let i0 = 0;
   while(i0 < list.length || !chunks.length){ const n = chunks.length ? PN : P1; chunks.push(list.slice(i0, i0+n)); i0 += n; if(i0 >= list.length) break; }
@@ -728,8 +760,8 @@ function teilnehmerListe(m, kind){
     const l = sh.slice().sort((a,b)=>coll.compare(a.nach,b.nach)||coll.compare(a.vor,b.vor));
     for(let i=0;i<l.length;i+=cap) pages.push(l.slice(i,i+cap));
     if(!pages.length) pages.push([]);
-    return pages.map((rows,pi)=>pg(`${head('Teilnehmerliste nach Alphabet ('+sh.length+')')}<table class="ll"><tr><th>Nr.</th><th>Name</th><th>Vorname</th><th>Verein</th><th class="c">Klasse</th><th>Startzeit</th><th class="c">Halle</th><th class="c">Stand</th><th class="c">bez.</th></tr>
-     ${rows.map((s,i)=>`<tr><td>${pi*cap+i+1}</td><td><b>${esc(s.nach)}</b></td><td>${esc(s.vor)}</td><td>${esc(clubShort(s.verein))}</td><td class="c">${klOf(s,m)}</td><td>${esc(sqShort(s))}</td><td class="c">${esc(s.halle)}</td><td class="c">${esc(s.stand)}</td><td class="box"></td></tr>`).join('')}</table>
+    return pages.map((rows,pi)=>pg(`${head('Teilnehmerliste nach Alphabet ('+sh.length+')')}<table class="ll"><tr><th>Nr.</th><th>Name</th><th>Vorname</th><th>Verein</th><th class="c">Klasse</th><th>Startzeit</th><th class="c">Halle</th><th class="c">Stand</th><th class="c">bezahlt</th></tr>
+     ${rows.map((s,i)=>`<tr><td>${pi*cap+i+1}</td><td><b>${esc(s.nach)}</b></td><td>${esc(s.vor)}</td><td>${esc(clubShort(s.verein))}</td><td class="c">${klOf(s,m)}</td><td>${esc(sqShort(s))}</td><td class="c">${esc(s.halle)}</td><td class="c">${esc(s.stand)}</td><td class="c">${s.paid?"✓ "+(+s.starts||1):""}</td></tr>`).join('')}</table>
      <div class="el-foot"><span>${esc(m.name)}</span><span class="r">Seite ${pi+1} von ${pages.length}</span></div>`)).join('');
   }
   squadsOf(m.id).forEach(q => {
@@ -739,13 +771,13 @@ function teilnehmerListe(m, kind){
     cur.push({q, rows}); lines += need;
   });
   if(cur.length) pages.push(cur); if(!pages.length) pages.push([]);
-  return pages.map((gs,pi)=>pg(`${head('Teilnehmerliste nach Startzeit')}<table class="ll"><tr><th>Startzeit</th><th>Halle</th><th>Stand</th><th>Name</th><th>Vorname</th><th>Verein</th><th class="c">Klasse</th><th class="c">bez.</th></tr>
-    ${gs.map(g=>`<tr class="g"><td colspan="8">${esc(g.q.label)} – ${g.rows.length} Schützen</td></tr>`+g.rows.map(s=>`<tr><td>${esc(s.sqStart||'')}</td><td>${esc(s.halle)}</td><td>${esc(s.stand)}</td><td><b>${esc(s.nach)}</b></td><td>${esc(s.vor)}</td><td>${esc(clubShort(s.verein))}</td><td class="c">${klOf(s,m)}</td><td class="box"></td></tr>`).join('')).join('')}</table>
+  return pages.map((gs,pi)=>pg(`${head('Teilnehmerliste nach Startzeit')}<table class="ll"><tr><th>Startzeit</th><th>Halle</th><th>Stand</th><th>Name</th><th>Vorname</th><th>Verein</th><th class="c">Klasse</th><th class="c">bezahlt</th></tr>
+    ${gs.map(g=>`<tr class="g"><td colspan="8">${esc(g.q.label)} – ${g.rows.length} Schützen</td></tr>`+g.rows.map(s=>`<tr><td>${esc(s.sqStart||'')}</td><td>${esc(s.halle)}</td><td>${esc(s.stand)}</td><td><b>${esc(s.nach)}</b></td><td>${esc(s.vor)}</td><td>${esc(clubShort(s.verein))}</td><td class="c">${klOf(s,m)}</td><td class="c">${s.paid?"✓ "+(+s.starts||1):""}</td></tr>`).join('')).join('')}</table>
     <div class="el-foot"><span>${esc(m.name)}</span><span class="r">Seite ${pi+1} von ${pages.length}</span></div>`)).join('');
 }
 function hallenblatt(m){
   const q = squadsOf(m.id).find(x=>x.key===hSel.sq); if(!q) return '';
-  const P = PROG[m.prog]; const dgN = m.maxDg||3;
+  const P = PROG[m.prog]; const dgN = m.maxDg||2;
   const list = q.list.filter(s => hSel.h === '-' ? !s.halle : s.halle === hSel.h).sort((a,b)=>((+a.stand||99)-(+b.stand||99)));
   const card = s => { const ev = evalShooter(s,m); let t = `<table><tr><th></th>${Array.from({length:P.n},(_,i)=>`<th>${i+1}</th>`).join('')}<th>Σ</th><th>DG</th></tr>`;
     for(let dg=1; dg<=dgN; dg++){ const r = resultOf(s.id,dg)||{}; const e = ev.dgs.find(x=>x.dg===dg);
@@ -826,6 +858,17 @@ document.addEventListener('click', async ev => {
     case 'printHalle': doPrint(hallenblatt(m)); break;
     case 'printRules': doPrint(RULES.pages.map(src => pg(`<img src="${src}" style="width:100%;height:100%;object-fit:contain">`)).join('')); break;
     case 'openRulesSrc': { const u = (typeof RULES!=='undefined' && RULES.src) || 'https://www.zielsport.at'; try{ window.open(u, '_blank'); }catch(e){} break; }
+    case 'setStarts': { const sh = get(el.dataset.id); put(Object.assign({}, sh, {starts:+el.dataset.n})); render(); break; }
+    case 'setHalleBtn': { const sh = get(el.dataset.id); const h = sh.halle === el.dataset.h ? '' : el.dataset.h;
+      if(h && hallCount(m, sh, h) >= 6) toast('Halle '+h+' ist für diese Startzeit schon voll (6/6)', 4000);
+      put(Object.assign({}, sh, {halle:h, stand: h ? (sh.halle===h && sh.stand ? sh.stand : freeStand(m, sh, h)) : ''})); render(); break; }
+    case 'mvStand': {
+      const sh = get(el.dataset.id); if(!sh.halle){ toast('Zuerst eine Halle zuteilen'); return; }
+      const list = shootersOf(m.id).filter(o => sqKey(o)===sqKey(sh) && o.halle===sh.halle).sort((a,b)=>((+a.stand||99)-(+b.stand||99))||coll.compare(a.nach,b.nach));
+      const i = list.findIndex(o=>o.id===sh.id), j = i + (+el.dataset.d); if(j<0 || j>=list.length) return;
+      [list[i], list[j]] = [list[j], list[i]];
+      list.forEach((o,k)=>{ const st = String(k+1); if(String(o.stand) !== st) put(Object.assign({}, o, {stand:st})); });
+      render(); break; }
     case 'printJw': { const h = jwPrint(); if(!h){ toast('Nichts zu drucken'); return; } doPrint(h); break; }
     case 'jwT': jwSave((s,d) => { const p = d.people.find(x=>x.k===el.dataset.k); let l = p.sel.slice(); const mi = el.dataset.m; l = l.includes(mi) ? l.filter(x=>x!==mi) : l.concat(mi); s.sel[p.k] = l; }); break;
     case 'jwReset': jwSave(s => { delete s.sel[el.dataset.k]; }); break;
@@ -847,10 +890,14 @@ document.addEventListener('change', async ev => {
   const sh = el.dataset.id ? get(el.dataset.id) : null;
   switch(a){
     case 'setKl': { const auto = autoKl(sh, m); put(Object.assign({}, sh, el.value === auto ? {klMan:false, kl:''} : {klMan:true, kl:el.value})); render(); break; }
-    case 'setHalle': put(Object.assign({}, sh, {halle:el.value})); render(); break;
+    case 'setHalle': put(Object.assign({}, sh, {halle:el.value, stand: el.value ? freeStand(m, sh, el.value) : ''})); render(); break;
+    case 'setPaid': put(Object.assign({}, sh, {paid:el.checked, starts: +sh.starts || 1, paidAt: el.checked ? new Date().toISOString() : ''})); render(); setTimeout(()=>{ const i=$('#kaSearch'); if(i && kaFilter){ i.focus(); i.select(); } },50); break;
+    case 'kaOpen': kaOnlyOpen = el.checked; render(); break;
+    case 'setFee': put(Object.assign({}, m, {startgeld: el.value})); render(); break;
     case 'setStand': {
       const st = el.value; const clash = st && sh.halle ? squadsOf(m.id).find(q=>q.key===sqKey(sh)).list.find(o=>o.id!==sh.id && o.halle===sh.halle && String(o.stand)===st) : null;
-      put(Object.assign({}, sh, {stand:st})); if(clash) toast(`Stand ${st} in Halle ${sh.halle} ist auch ${clash.nach} ${clash.vor} zugeteilt`, 4000); render(); break; }
+      if(clash){ put(Object.assign({}, clash, {stand: sh.stand || ''})); toast(`Stand getauscht mit ${clash.nach} ${clash.vor}`, 3000); }
+      put(Object.assign({}, sh, {stand:st})); render(); break; }
     case 'setSquad': { const q = squadsOf(m.id).find(o=>o.key===el.value); const r = q.list[0]; put(Object.assign({}, sh, {squad:r.squad, sqDatum:r.sqDatum, sqStart:r.sqStart, sqEnde:r.sqEnde, halle:'', stand:''})); render(); break; }
     case 'setVerein': { const s0 = settings(); s0.vereine[el.dataset.v] = el.value.trim(); put(s0); break; }
     case 'setUrk': { const s0 = settings(); s0.urk[el.dataset.k] = el.value.trim() || KL_URK_DEF[el.dataset.k]; put(s0); break; }
@@ -898,6 +945,7 @@ document.addEventListener('change', async ev => {
 document.addEventListener('input', ev => {
   const el = ev.target;
   if(el.dataset.sid){ onScoreInput(el); return; }
+  if(el.dataset.act === 'kaFilter'){ kaFilter = el.value; clearTimeout(window._kf); window._kf = setTimeout(()=>{ render(); const i = $('#kaSearch'); if(i){ i.focus(); i.setSelectionRange(i.value.length,i.value.length); } }, 200); return; }
   if(el.dataset.act === 'tnFilter'){ tnFilter = el.value; clearTimeout(window._tf); window._tf = setTimeout(()=>{ render(); const i = document.querySelector('[data-act=tnFilter]'); if(i){ i.focus(); i.setSelectionRange(i.value.length,i.value.length); } }, 250); }
 });
 document.addEventListener('keydown', ev => {
