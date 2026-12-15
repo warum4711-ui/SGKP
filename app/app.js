@@ -127,8 +127,15 @@ function parseMembers(rows){
   });
   return {list: out, skip};
 }
+function refDate(m){
+  const d = m && m.datum; if(!d) return d;
+  if(settings().stichtag === 'tag') return d;
+  const y = yearOf(d); let first = d;
+  matches().forEach(x => { if(x.datum && yearOf(x.datum) === y && x.datum < first) first = x.datum; });
+  return first;
+}
 function autoKl(s, m){
-  const d = m && m.datum;
+  const d = refDate(m);
   if(s.jg || s.gs) { const k = klFromAge(s.jg, s.gs, d); if(k) return k; }
   const mm = memberOf(s);
   if(mm && mm.m){ const k = klFromAge(s.jg || mm.m.jg, s.gs || mm.m.gs, d, s.jg ? '' : mm.m.geb); if(k) return k; }
@@ -552,8 +559,8 @@ function jwData(){
   ms.forEach(m => shootersOf(m.id).forEach(s => {
     if(s.ak) return; if(jw.home && !isHomeShooter(s)) return;
     const ev = evalShooter(s,m); const k = personKey(s);
-    const p = people[k] = people[k] || {k, nach:s.nach, vor:s.vor, verein:s.verein, res:{}, klLast:'', dLast:''};
-    if(m.datum >= p.dLast){ p.klLast = klOf(s,m); p.dLast = m.datum; p.nach = s.nach; p.vor = s.vor; }
+    const p = people[k] = people[k] || {k, nach:s.nach, vor:s.vor, verein:s.verein, res:{}, klLast:'', dLast:'9999'};
+    if(m.datum < p.dLast){ p.klLast = klOf(s,m); p.dLast = m.datum; p.nach = s.nach; p.vor = s.vor; }
     if(ev.best) p.res[m.id] = ev.tot;
   }));
   Object.values(people).forEach(p => {
@@ -588,7 +595,7 @@ function vJahr(){
    <label class="f">Beste Ergebnisse<select data-act="jwN">${[1,2,3,4,5,6,7,8,9,10].map(n=>`<option ${n===d.n?'selected':''}>${n}</option>`).join('')}</select></label>
    <label class="chk" style="margin-top:14px"><input type="checkbox" data-act="jwHome" ${jw.home?'checked':''}> nur SSV Kellerberg</label>
    <button class="btn" data-act="printJw">Jahreswertung drucken</button></div>
-   <p class="mut">${d.ms.length} Bewerb(e) in ${jw.year}. Grün = zählt. Ein Tipp auf ein Ergebnis nimmt es dazu oder heraus; ↺ setzt wieder auf die besten ${d.n}. Die Klasse ist die aus dem letzten Bewerb und lässt sich hier ändern.</p></div>
+   <p class="mut">${d.ms.length} Bewerb(e) in ${jw.year}. Grün = zählt. Ein Tipp auf ein Ergebnis nimmt es dazu oder heraus; ↺ setzt wieder auf die besten ${d.n}. Die Klasse ist die aus dem ersten Bewerb des Jahres und lässt sich hier ändern.</p></div>
    ${blocks || '<div class="card empty">Für diese Auswahl gibt es noch keine Ergebnisse.</div>'}`;
 }
 function jwSave(fn){ const d = jwData(); const s = JSON.parse(JSON.stringify(d.sel)); fn(s, d); put(s); render(); }
@@ -612,8 +619,8 @@ function vAbgleich(){
   <div class="card"><h2>Mitglieder SSV Kellerberg (${members().length})</h2>
    <div class="row"><label class="btn sec" style="display:inline-flex;align-items:center">Mitgliederliste laden (.csv / .xlsx)<input type="file" accept=".csv,.xlsx,.xls" data-act="importMembers" style="display:none"></label>
    ${get('members')?`<span class="mut">Stand ${new Date(get('members').u).toLocaleDateString('de-AT')}</span>`:''}</div>
-   <label class="f" style="margin-top:8px;max-width:420px">Alter für die Klasse<select data-act="setStichtag"><option value="tag" ${settings().stichtag!=='jahr'?'selected':''}>Alter am Bewerbstag (Geburtsdatum)</option><option value="jahr" ${settings().stichtag==='jahr'?'selected':''}>Alter, das im Bewerbsjahr erreicht wird (Jahrgang)</option></select></label>
-   <p class="mut">Gespeichert werden nur Mitgliedsnummer, Name, Geschlecht und Geburtsdatum (keine E-Mail, kein Telefon). Damit wird die Klasse automatisch bestimmt: A bis 49, S1 50–59, S2 60–69, S3 70–74, S4 ab 75, Frauen F. Die Jahreswertung erkennt so auch die Vereinsmitglieder. Wer freiwillig in einer anderen Klasse startet, wird in der Teilnehmerliste von Hand umgestellt.</p></div>
+   <label class="f" style="margin-top:8px;max-width:420px">Alter für die Klasse<select data-act="setStichtag"><option value="erster" ${!settings().stichtag||settings().stichtag==='erster'?'selected':''}>Alter am ersten Bewerb des Jahres (gilt das ganze Jahr)</option><option value="tag" ${settings().stichtag==='tag'?'selected':''}>Alter am jeweiligen Bewerbstag</option><option value="jahr" ${settings().stichtag==='jahr'?'selected':''}>Alter, das im Bewerbsjahr erreicht wird (Jahrgang)</option></select></label>
+   <p class="mut">Gespeichert werden nur Mitgliedsnummer, Name, Geschlecht und Geburtsdatum (keine E-Mail, kein Telefon). Damit wird die Klasse automatisch bestimmt und bleibt das ganze Jahr gleich (Stichtag: erster Bewerb des Jahres): A bis 49, S1 50–59, S2 60–69, S3 70–74, S4 ab 75, Frauen F. Die Jahreswertung erkennt so auch die Vereinsmitglieder. Wer freiwillig in einer anderen Klasse startet, wird in der Teilnehmerliste von Hand umgestellt.</p></div>
   <div class="card"><h2>Datensicherung</h2><div class="row">
    <button class="btn sec" data-act="export">Alle Daten exportieren (.json)</button>
    <label class="btn sec" style="display:inline-flex;align-items:center">Daten importieren / zusammenführen<input type="file" accept=".json" data-act="importJson" style="display:none"></label></div>
