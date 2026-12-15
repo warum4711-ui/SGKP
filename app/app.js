@@ -232,7 +232,7 @@ setInterval(()=>{ if(stationURL() && !document.hidden) doSync(); }, 6000);
 /* ---------------- Render-Gerüst ---------------- */
 const VIEWS = [
   ['bewerbe','Bewerbe'],['teilnehmer','Teilnehmer & Einteilung'],['listen','Teilnehmerlisten'],['halle','Halle / Eingabe'],
-  ['ergebnisse','Ergebnisse'],['urkunden','Urkunden'],['jahr','Jahreswertung'],['abgleich','Abgleich & Einstellungen']
+  ['ergebnisse','Ergebnisse'],['urkunden','Urkunden'],['jahr','Jahreswertung'],['regeln','Regeln'],['abgleich','Abgleich & Einstellungen']
 ];
 const NEED_MATCH = ['teilnehmer','listen','halle','ergebnisse','urkunden'];
 function render(){
@@ -240,7 +240,7 @@ function render(){
   if(NEED_MATCH.includes(LOCAL.view) && !m) LOCAL.view = 'bewerbe';
   $('#matchName').textContent = m ? (m.name + ' · ' + deDate(m.datum) + ' · ' + PROG[m.prog].name) : 'kein Bewerb gewählt';
   $('#tabs').innerHTML = VIEWS.map(([k,t]) => `<button data-view="${k}" class="${LOCAL.view===k?'act':''}" ${NEED_MATCH.includes(k)&&!m?'disabled':''}>${t}</button>`).join('');
-  const fn = {bewerbe:vBewerbe, teilnehmer:vTeilnehmer, listen:vListen, halle:vHalle, ergebnisse:vErgebnisse, urkunden:vUrkunden, jahr:vJahr, abgleich:vAbgleich}[LOCAL.view];
+  const fn = {bewerbe:vBewerbe, teilnehmer:vTeilnehmer, listen:vListen, halle:vHalle, ergebnisse:vErgebnisse, urkunden:vUrkunden, jahr:vJahr, regeln:vRegeln, abgleich:vAbgleich}[LOCAL.view];
   $('#main').innerHTML = fn(m);
   if(LOCAL.view === 'abgleich') drawQR();
   setSync(syncState);
@@ -601,6 +601,23 @@ function vJahr(){
 }
 function jwSave(fn){ const d = jwData(); const s = JSON.parse(JSON.stringify(d.sel)); fn(s, d); put(s); render(); }
 
+/* ---------------- Ansicht: Regeln ---------------- */
+function vRegeln(){
+  const R0 = (typeof RULES !== 'undefined') ? RULES : null;
+  return `<div class="card"><div class="row"><h2 class="grow">Regeln – ÖSB Sportliches Großkaliber Pistole (SGKP / FFWGK)</h2>
+    ${R0 && R0.pages.length ? `<button class="btn sec" data-act="printRules">Regelwerk drucken</button>` : ''}</div>
+   <p class="mut">${R0 ? esc(R0.title) : 'Regelwerk SGKP/FFWGK'} · Quelle: Österreichischer Schützenbund, <span class="link" data-act="openRulesSrc">zielsport.at</span>. Bei Abweichungen gilt die jeweils aktuelle Fassung des ÖSB.</p>
+   <h3>So rechnet SGKP danach</h3>
+   <table class="t" style="max-width:820px">
+    <tr><td><b>Klassen</b></td><td>Alter, das im Kalenderjahr erreicht wird – gilt das ganze Jahr. A bis 49, S1 50–59, S2 60–69, S3 70–76, S4 ab 77 (Regel 2.1). Frauen: Vereinsklasse F.</td></tr>
+    <tr><td><b>Höhere Klasse</b></td><td>Senioren dürfen auf eigenen Wunsch in einer jüngeren Klasse starten (Regel 2.1.7) – in „Teilnehmer &amp; Einteilung“ von Hand umstellen.</td></tr>
+    <tr><td><b>Ringgleichheit</b></td><td>Summe der beiden letzten 20"-Serien, dann der beiden davor usw. (Regel 8.2.1).</td></tr>
+    <tr><td><b>Programme</b></td><td>Halbprogramm 3×5 Schuss 150 s + 3×5 Schuss 20 s · Vollprogramm 6×5 + 6×5 · Wende 3×5 Schuss 150 s + 3×5 Schuss im 7-s-Intervall (Vereinsbewerb).</td></tr>
+   </table></div>
+   ${R0 && R0.pages.length ? `<div class="card" style="padding:6px">${R0.pages.map((src,i)=>`<img src="${src}" alt="Seite ${i+1}" style="width:100%;max-width:900px;display:block;margin:0 auto 8px;border:1px solid var(--line)">`).join('')}</div>`
+     : `<div class="card empty">Das Regelwerk ist in dieser Version nicht enthalten.</div>`}`;
+}
+
 /* ---------------- Ansicht: Abgleich & Einstellungen ---------------- */
 function vAbgleich(){
   const s0 = settings(); const nDirty = Object.keys(DB.dirty).length;
@@ -807,6 +824,8 @@ document.addEventListener('click', async ev => {
       if(!out){ toast('Keine Urkunde ausgewählt'); return; } doPrint(out); break; }
     case 'printTL': doPrint(teilnehmerListe(m, el.dataset.k)); break;
     case 'printHalle': doPrint(hallenblatt(m)); break;
+    case 'printRules': doPrint(RULES.pages.map(src => pg(`<img src="${src}" style="width:100%;height:100%;object-fit:contain">`)).join('')); break;
+    case 'openRulesSrc': { const u = (typeof RULES!=='undefined' && RULES.src) || 'https://www.zielsport.at'; try{ window.open(u, '_blank'); }catch(e){} break; }
     case 'printJw': { const h = jwPrint(); if(!h){ toast('Nichts zu drucken'); return; } doPrint(h); break; }
     case 'jwT': jwSave((s,d) => { const p = d.people.find(x=>x.k===el.dataset.k); let l = p.sel.slice(); const mi = el.dataset.m; l = l.includes(mi) ? l.filter(x=>x!==mi) : l.concat(mi); s.sel[p.k] = l; }); break;
     case 'jwReset': jwSave(s => { delete s.sel[el.dataset.k]; }); break;
