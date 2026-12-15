@@ -11,7 +11,7 @@ const PROG = {
   wende: {name:'Wende',        n:3, pT:'150"', dT:'7"',  max:300, desc:'3×5 Schuss in 150 s + 3×5 Schuss im 7-s-Intervall'}
 };
 const KL = ['A','F','S1','S2','S3','S4'];
-const KL_NAME = {A:'Allgemeine Klasse',F:'Frauen',S1:'Senioren I (50–59)',S2:'Senioren II (60–69)',S3:'Senioren III (70–79)',S4:'Senioren IV (ab 80)'};
+const KL_NAME = {A:'Allgemeine Klasse',F:'Frauen',S1:'Senioren I (50–59)',S2:'Senioren II (60–69)',S3:'Senioren III (70–76)',S4:'Senioren IV (ab 77)'};
 const KL_URK_DEF = {A:'Allgemeinen Klasse',F:'Klasse Frauen',S1:'Klasse Senioren I',S2:'Klasse Senioren II',S3:'Klasse Senioren III',S4:'Klasse Senioren IV'};
 const MONATE = ['Jänner','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
 const TAGE = ['Sonntag','Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag'];
@@ -86,8 +86,8 @@ function klFromAge(jg, gs, iso, geb){
   if(gs === 'w') return 'F';
   const y = +yearOf(iso) || new Date().getFullYear(); jg = +jg; if(!jg) return '';
   let a = y - jg;
-  if(geb && settings().stichtag !== 'jahr' && iso && geb.slice(5) > iso.slice(5)) a--;
-  if(a >= 80) return 'S4'; if(a >= 70) return 'S3'; if(a >= 60) return 'S2'; if(a >= 50) return 'S1'; return 'A';
+  if(geb && stich() !== 'jahr' && iso && geb.slice(5) > iso.slice(5)) a--;
+  if(a >= 77) return 'S4'; if(a >= 70) return 'S3'; if(a >= 60) return 'S2'; if(a >= 50) return 'S1'; return 'A';
 }
 /* ---------------- Mitglieder ---------------- */
 let MEMC = null, MEMU = -1;
@@ -127,9 +127,10 @@ function parseMembers(rows){
   });
   return {list: out, skip};
 }
+function stich(){ return settings().stichtag || 'jahr'; }
 function refDate(m){
   const d = m && m.datum; if(!d) return d;
-  if(settings().stichtag === 'tag') return d;
+  if(stich() !== 'erster') return d;
   const y = yearOf(d); let first = d;
   matches().forEach(x => { if(x.datum && yearOf(x.datum) === y && x.datum < first) first = x.datum; });
   return first;
@@ -171,7 +172,7 @@ function evalShooter(s, m){
 }
 function cmpDg(a,b){
   if(b.tot !== a.tot) return b.tot - a.tot;
-  for(let i=0;i<a.ds.length;i++){ if((b.ds[i]||0)!==(a.ds[i]||0)) return (b.ds[i]||0)-(a.ds[i]||0); }
+  for(let i=a.ds.length; i>0; i-=2){ const sa=(a.ds[i-1]||0)+(i>=2?(a.ds[i-2]||0):0), sb=(b.ds[i-1]||0)+(i>=2?(b.ds[i-2]||0):0); if(sa!==sb) return sb-sa; }
   return 0;
 }
 function cmpEval(a,b){
@@ -515,7 +516,7 @@ function vErgebnisse(m){
     ${Array.from({length:dg},(_,i)=>{ const d = e.dgs.find(x=>x.dg===i+1); return `<td class="n">${d?d.p:0}</td><td class="n">${d?d.d:0}</td>`; }).join('')}
     <td><b>${e.tot}</b> ${ties[e.tot]>1?`<small class="mut">${e.best.ds.join(' ')}</small>`:''}</td></tr>`).join('')}
   </table></div>
-  <p class="mut">Gleichstand: Es entscheidet der beste Durchgang, dann die ${P.dT}-Serien dieses Durchgangs in Reihenfolge (1., 2., 3. …), dann der nächstbeste Durchgang. Die kleinen Zahlen zeigen die ${P.dT}-Serien bei Ringgleichheit.</p></div>`;
+  <p class="mut">Ringgleichheit (ÖSB-Regel 8.2.1): Es entscheidet im besten Durchgang die Summe der beiden letzten ${P.dT}-Serien, dann die beiden davor usw., danach der nächstbeste Durchgang. Die kleinen Zahlen zeigen die ${P.dT}-Serien bei Ringgleichheit.</p></div>`;
 }
 
 /* ---------------- Ansicht: Urkunden ---------------- */
@@ -619,8 +620,8 @@ function vAbgleich(){
   <div class="card"><h2>Mitglieder SSV Kellerberg (${members().length})</h2>
    <div class="row"><label class="btn sec" style="display:inline-flex;align-items:center">Mitgliederliste laden (.csv / .xlsx)<input type="file" accept=".csv,.xlsx,.xls" data-act="importMembers" style="display:none"></label>
    ${get('members')?`<span class="mut">Stand ${new Date(get('members').u).toLocaleDateString('de-AT')}</span>`:''}</div>
-   <label class="f" style="margin-top:8px;max-width:420px">Alter für die Klasse<select data-act="setStichtag"><option value="erster" ${!settings().stichtag||settings().stichtag==='erster'?'selected':''}>Alter am ersten Bewerb des Jahres (gilt das ganze Jahr)</option><option value="tag" ${settings().stichtag==='tag'?'selected':''}>Alter am jeweiligen Bewerbstag</option><option value="jahr" ${settings().stichtag==='jahr'?'selected':''}>Alter, das im Bewerbsjahr erreicht wird (Jahrgang)</option></select></label>
-   <p class="mut">Gespeichert werden nur Mitgliedsnummer, Name, Geschlecht und Geburtsdatum (keine E-Mail, kein Telefon). Damit wird die Klasse automatisch bestimmt und bleibt das ganze Jahr gleich (Stichtag: erster Bewerb des Jahres): A bis 49, S1 50–59, S2 60–69, S3 70–79, S4 ab 80, Frauen F. Die Jahreswertung erkennt so auch die Vereinsmitglieder. Wer freiwillig in einer anderen Klasse startet, wird in der Teilnehmerliste von Hand umgestellt.</p></div>
+   <label class="f" style="margin-top:8px;max-width:420px">Alter für die Klasse<select data-act="setStichtag"><option value="jahr" ${stich()==='jahr'?'selected':''}>ÖSB: Alter, das im Kalenderjahr erreicht wird (gilt das ganze Jahr)</option><option value="erster" ${stich()==='erster'?'selected':''}>Alter am ersten Bewerb des Jahres</option><option value="tag" ${stich()==='tag'?'selected':''}>Alter am jeweiligen Bewerbstag</option></select></label>
+   <p class="mut">Gespeichert werden nur Mitgliedsnummer, Name, Geschlecht und Geburtsdatum (keine E-Mail, kein Telefon). Damit wird die Klasse nach ÖSB-Regelwerk automatisch bestimmt (Alter im Kalenderjahr, gilt das ganze Jahr): A bis 49, S1 50–59, S2 60–69, S3 70–76, S4 ab 77, Frauen F. Die Jahreswertung erkennt so auch die Vereinsmitglieder. Wer freiwillig in einer anderen Klasse startet, wird in der Teilnehmerliste von Hand umgestellt.</p></div>
   <div class="card"><h2>Datensicherung</h2><div class="row">
    <button class="btn sec" data-act="export">Alle Daten exportieren (.json)</button>
    <label class="btn sec" style="display:inline-flex;align-items:center">Daten importieren / zusammenführen<input type="file" accept=".json" data-act="importJson" style="display:none"></label></div>
