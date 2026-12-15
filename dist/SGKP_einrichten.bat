@@ -18,6 +18,6 @@ echo === App SGKP installieren ===
 adb install -r "%~dp0SGKP.apk"
 adb shell monkey -p at.ssvk.sgkp -c android.intent.category.LAUNCHER 1
 echo === Bildschirm spiegeln ===
-start "" scrcpy.exe --stay-awake --window-title "Fire Tablet"
+tasklist /FI "IMAGENAME eq scrcpy.exe" | find /I "scrcpy.exe" >nul || start "" scrcpy.exe --stay-awake --window-title "Fire Tablet"
 echo Fertig. Dieses Fenster kann offen bleiben.
 timeout /t 10
