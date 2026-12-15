@@ -65,6 +65,7 @@ function deDate(iso){ if(!iso) return ''; const [y,m,d]=iso.split('-'); return `
 function longDate(iso,withDay){ if(!iso) return ''; const d=new Date(iso+'T12:00:00'); return (withDay?TAGE[d.getDay()]+', ':'')+d.getDate()+'. '+MONATE[d.getMonth()]+' '+d.getFullYear(); }
 const yearOf = iso => (iso||'').slice(0,4);
 function clubShort(v){ const s=settings(); if(!v) return ''; if(s.vereine[v]!=null && s.vereine[v]!=='') return s.vereine[v]; return v; }
+function isHomeShooter(s){ const mm = memberOf(s); return !!(mm && mm.m) || isHome(s.verein); }
 function isHome(v){ try{ return new RegExp(settings().heim,'i').test(v||''); }catch(e){ return /kellerberg/i.test(v||''); } }
 const sum = a => (a||[]).reduce((x,y)=>x+(+y||0),0);
 const filled = a => (a||[]).filter(v=>v!==null && v!=='' && v!==undefined).length;
@@ -81,13 +82,58 @@ function klFromCompsign(k){
   if(/allg|junior|offen|herren/.test(k)) return 'A';
   return '';
 }
-function klFromAge(jg, gs, iso){
+function klFromAge(jg, gs, iso, geb){
   if(gs === 'w') return 'F';
   const y = +yearOf(iso) || new Date().getFullYear(); jg = +jg; if(!jg) return '';
-  const a = y - jg;
+  let a = y - jg;
+  if(geb && settings().stichtag !== 'jahr' && iso && geb.slice(5) > iso.slice(5)) a--;
   if(a >= 75) return 'S4'; if(a >= 70) return 'S3'; if(a >= 60) return 'S2'; if(a >= 50) return 'S1'; return 'A';
 }
-function autoKl(s, m){ return (s.jg || s.gs==='w') ? (klFromAge(s.jg, s.gs, m && m.datum) || klFromCompsign(s.klCS) || 'A') : (klFromCompsign(s.klCS) || 'A'); }
+/* ---------------- Mitglieder ---------------- */
+let MEMC = null, MEMU = -1;
+function members(){ const r = get('members'); return r && r.list ? r.list : []; }
+function lev(a,b){ if(Math.abs(a.length-b.length)>1) return 9; const d=[]; for(let i=0;i<=a.length;i++){ d[i]=[i]; } for(let j=0;j<=b.length;j++) d[0][j]=j;
+  for(let i=1;i<=a.length;i++) for(let j=1;j<=b.length;j++) d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1)); return d[a.length][b.length]; }
+function memberIndex(){
+  const r = get('members'); const u = r ? r.u : 0;
+  if(MEMC && MEMU === u) return MEMC;
+  const by = {}; members().forEach(x => { const k = norm(x.nach)+'|'+norm(x.vor); (by[k] = by[k] || []).push(x); });
+  MEMC = {by, list: members()}; MEMU = u; return MEMC;
+}
+const memCache = {};
+function memberOf(s){
+  if(!s || !s.nach) return null;
+  if(s.memNo === '-') return null;
+  const I = memberIndex(); if(!I.list.length) return null;
+  if(s.memNo){ const x = I.list.find(y => String(y.nr) === String(s.memNo)); if(x) return {m:x, how:'fest'}; }
+  const key = norm(s.nach)+'|'+norm(s.vor)+'|'+MEMU; if(key in memCache) return memCache[key];
+  const n = norm(s.nach), v = norm(s.vor), v1 = v.split(/[\s-]/)[0];
+  let hit = I.by[n+'|'+v], how = 'Name';
+  if(!hit || !hit.length) hit = I.list.filter(x => norm(x.nach) === n && norm(x.vor).split(/[\s-]/)[0] === v1);
+  if(!hit.length){ hit = I.list.filter(x => { const a = lev(norm(x.nach), n), b = lev(norm(x.vor).split(/[\s-]/)[0], v1); return a <= 1 && b <= 1 && a+b <= 2; }); how = 'ähnlich'; }
+  return memCache[key] = (hit.length === 1 ? {m:hit[0], how} : (hit.length > 1 ? {multi:hit} : null));
+}
+function parseMembers(rows){
+  const out = []; let skip = 0;
+  rows.forEach(r => {
+    const nach = nameCase(col(r,'Name','Nachname')).trim(), vor = nameCase(col(r,'Vorname')).trim();
+    const gs = (col(r,'Geschlecht')||'').toLowerCase().slice(0,1); const geb = col(r,'Geburtstag','Geburtsdatum');
+    let iso = ''; let mt;
+    if((mt = geb.match(/(\d{4})-(\d{1,2})-(\d{1,2})/))) iso = mt[1]+'-'+mt[2].padStart(2,'0')+'-'+mt[3].padStart(2,'0');
+    else if((mt = geb.match(/(\d{1,2})\.(\d{1,2})\.(\d{4})/))) iso = mt[3]+'-'+mt[2].padStart(2,'0')+'-'+mt[1].padStart(2,'0');
+    const jg = iso ? iso.slice(0,4) : ((geb.match(/(19|20)\d\d/)||[])[0] || '');
+    if(!nach || !vor || /^(mieter|dienstleister)$/i.test(vor) || (!gs && !jg)){ skip++; return; }
+    out.push({nr: col(r,'Mitgliedsnummer SSVK','Mitgliedsnummer','Nr'), nach, vor, gs: gs==='w'?'w':(gs==='m'?'m':''), jg, geb: iso});
+  });
+  return {list: out, skip};
+}
+function autoKl(s, m){
+  const d = m && m.datum;
+  if(s.jg || s.gs) { const k = klFromAge(s.jg, s.gs, d); if(k) return k; }
+  const mm = memberOf(s);
+  if(mm && mm.m){ const k = klFromAge(s.jg || mm.m.jg, s.gs || mm.m.gs, d, s.jg ? '' : mm.m.geb); if(k) return k; }
+  return klFromCompsign(s.klCS) || 'A';
+}
 function klOf(s, m){ return s.klMan && s.kl ? s.kl : autoKl(s, m || get(s.mid)); }
 
 /* ---------------- Squads ---------------- */
@@ -244,11 +290,11 @@ async function readSheet(file){
   const buf = await file.arrayBuffer();
   if(/\.csv$/i.test(file.name)){
     let txt = new TextDecoder('utf-8').decode(buf); if(txt.indexOf('�')>=0) txt = new TextDecoder('windows-1252').decode(buf);
-    const wb = XLSX.read(txt, {type:'string', FS: (txt.split('\n')[0].split(';').length > txt.split('\n')[0].split(',').length ? ';' : ',')});
+    const wb = XLSX.read(txt, {type:'string', raw:true, FS: (txt.split('\n')[0].split(';').length > txt.split('\n')[0].split(',').length ? ';' : ',')});
     return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {raw:false, defval:''});
   }
-  const wb = XLSX.read(buf, {type:'array'});
-  return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {raw:false, defval:''});
+  const wb = XLSX.read(buf, {type:'array', cellDates:true});
+  return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {raw:false, defval:'', dateNF:'dd.mm.yyyy'});
 }
 function col(r, ...names){ for(const n of names){ for(const k of Object.keys(r)){ if(norm(k) === norm(n)) return String(r[k]==null?'':r[k]).trim(); } } return ''; }
 function parseCompsign(rows){
@@ -315,7 +361,7 @@ function vTeilnehmer(m){
         <td>${esc(clubShort(s.verein))}</td>
         <td><select data-act="setKl" data-id="${s.id}">${KL.map(k=>`<option ${k===kl?'selected':''}>${k}</option>`).join('')}</select>
           ${s.klMan && s.kl !== auto ? `<span class="badge man" title="automatisch wäre ${auto}">manuell</span> <span class="link" data-act="klAuto" data-id="${s.id}" title="auf automatisch zurücksetzen">↺</span>` : `<span class="badge">auto</span>`}</td>
-        <td class="mut">${esc(s.klCS||'')}${s.jg?' · Jg. '+esc(s.jg):''}</td>
+        <td class="mut">${memCell(s,m)}</td>
         <td><select data-act="setHalle" data-id="${s.id}"><option value="">–</option><option ${s.halle==='3'?'selected':''}>3</option><option ${s.halle==='4'?'selected':''}>4</option></select></td>
         <td><select data-act="setStand" data-id="${s.id}"><option value="">–</option>${[1,2,3,4,5,6].map(n=>`<option ${String(s.stand)===String(n)?'selected':''}>${n}</option>`).join('')}</select></td>
         <td><select data-act="setSquad" data-id="${s.id}" style="max-width:190px">${sqs.map(o=>`<option value="${esc(o.key)}" ${o.key===q.key?'selected':''}>${esc(o.label)}</option>`).join('')}</select></td>
@@ -332,9 +378,21 @@ function vTeilnehmer(m){
   ${vereine.length ? `<div class="card"><h3>Vereinskürzel für Listen und Urkunden</h3><div class="row">${vereine.map(v=>`<label class="f">${esc(v)}<input data-act="setVerein" data-v="${esc(v)}" value="${esc(s0.vereine[v]!=null?s0.vereine[v]:'')}" placeholder="${esc(v)}" style="width:150px"></label>`).join('')}</div>
   <p class="mut">Leer lassen = voller Vereinsname. Vereine, die zu „${esc(s0.heim)}“ passen, zählen in der Jahreswertung als Heimverein.</p></div>` : ''}`;
 }
+function memCell(s, m){
+  const mm = memberOf(s); const cs = klFromCompsign(s.klCS); const kl = autoKl(s,m);
+  let t = '';
+  if(mm && mm.m) t = `Mitgl. ${esc(mm.m.nr)} · Jg. ${esc(s.jg||mm.m.jg)}${mm.how==='ähnlich'?` <span class="badge warn" title="Name in der Mitgliederliste: ${esc(mm.m.nach+' '+mm.m.vor)}">ähnlich: ${esc(mm.m.nach)} ${esc(mm.m.vor)}</span>`:''}`;
+  else if(mm && mm.multi) t = `<span class="badge warn">${mm.multi.length} Mitglieder gleichen Namens</span>`;
+  else t = s.jg ? 'Jg. '+esc(s.jg) : (members().length && isHome(s.verein) ? '<span class="badge warn">nicht in Mitgliederliste</span>' : '');
+  if(cs && cs !== kl) t += ` <span class="badge warn" title="Compsign: ${esc(s.klCS)}">Compsign ${cs}</span>`;
+  return t;
+}
 function shooterForm(s, m){
   const sqs = squadsOf(m.id);
-  return `<div class="row"><label class="f grow">Nachname<input id="sNach" value="${esc(s.nach)}"></label><label class="f grow">Vorname<input id="sVor" value="${esc(s.vor)}"></label><label class="f grow">Verein<input id="sVer" value="${esc(s.verein)}"></label></div>
+  const ms = members(); const mm = memberOf(s);
+  return `${ms.length?`<div class="row" style="margin-bottom:6px"><label class="f grow">Mitglied (SSVK)<input id="sMem" list="memList" placeholder="Name tippen und Mitglied wählen…" value="${mm&&mm.m?esc(mm.m.nach+' '+mm.m.vor+' ('+mm.m.nr+')'):''}"></label>
+   <datalist id="memList">${ms.map(x=>`<option value="${esc(x.nach+' '+x.vor+' ('+x.nr+')')}">`).join('')}</datalist></div>`:''}
+  <div class="row"><label class="f grow">Nachname<input id="sNach" value="${esc(s.nach)}"></label><label class="f grow">Vorname<input id="sVor" value="${esc(s.vor)}"></label><label class="f grow">Verein<input id="sVer" value="${esc(s.verein)}"></label></div>
   <div class="row" style="margin-top:6px"><label class="f">Jahrgang<input id="sJg" type="number" value="${esc(s.jg)}" style="width:100px"></label>
   <label class="f">Geschlecht<select id="sGs"><option value="">–</option><option value="m" ${s.gs==='m'?'selected':''}>männlich</option><option value="w" ${s.gs==='w'?'selected':''}>weiblich</option></select></label>
   <label class="f">Klasse<select id="sKl"><option value="">automatisch (${autoKl(s,m)})</option>${KL.map(k=>`<option ${s.klMan&&s.kl===k?'selected':''}>${k}</option>`).join('')}</select></label>
@@ -349,6 +407,7 @@ function readShooterForm(s, m){
   c.nach = $('#sNach').value.trim(); c.vor = $('#sVor').value.trim(); c.verein = $('#sVer').value.trim();
   c.jg = $('#sJg').value.trim(); c.gs = $('#sGs').value; const k = $('#sKl').value; c.klMan = !!k; c.kl = k;
   c.halle = $('#sHa').value; c.stand = $('#sSt').value; c.ak = $('#sAk').checked;
+  if($('#sMem')){ const v = $('#sMem').value.trim(); const mt = v.match(/\(([^)]+)\)\s*$/); if(!v) c.memNo = '-'; else if(mt){ c.memNo = mt[1]; } }
   if($('#sSq')){ const q = squadsOf(m.id).find(o=>o.key===$('#sSq').value); if(q && q.key !== sqKey(s)){ const r=q.list[0]; Object.assign(c,{squad:r.squad,sqDatum:r.sqDatum,sqStart:r.sqStart,sqEnde:r.sqEnde}); } }
   if($('#sSqD')){ c.sqDatum = $('#sSqD').value.trim(); c.sqStart = $('#sSqS').value.trim(); c.sqEnde = $('#sSqE').value.trim(); if(!c.squad) c.squad = c.sqStart && c.sqEnde ? c.sqStart+'h-'+c.sqEnde+'h' : ''; }
   return c;
@@ -491,7 +550,7 @@ function jwData(){
   const n = sel.n || jw.n;
   const people = {};
   ms.forEach(m => shootersOf(m.id).forEach(s => {
-    if(s.ak) return; if(jw.home && !isHome(s.verein)) return;
+    if(s.ak) return; if(jw.home && !isHomeShooter(s)) return;
     const ev = evalShooter(s,m); const k = personKey(s);
     const p = people[k] = people[k] || {k, nach:s.nach, vor:s.vor, verein:s.verein, res:{}, klLast:'', dLast:''};
     if(m.datum >= p.dLast){ p.klLast = klOf(s,m); p.dLast = m.datum; p.nach = s.nach; p.vor = s.vor; }
@@ -550,6 +609,11 @@ function vAbgleich(){
      ${stationInfo.devices?`<p class="mut" style="margin-top:8px">Zuletzt gesehen: ${stationInfo.devices.map(d=>esc(d.name||d.dev)+' ('+new Date(d.t).toLocaleTimeString('de-AT')+')').join(', ')}</p>`:''}</div></div>`
    : `<p class="mut" style="margin-top:10px">${window.Android?'<b>Android-App:</b> Adresse der Station (steht im schwarzen Fenster am PC, z. B. http://192.168.1.20:8160) oben eintragen und „Übernehmen“. ':''}Auf dem Windows-PC <b>SGKP.exe</b> starten. Sie zeigt ihre Adresse an. Tablets und Handys öffnen diese Adresse im Browser – dann gleichen sich alle Geräte alle paar Sekunden automatisch ab. Ohne Station arbeitet jedes Gerät für sich; Datensicherung geht dann über Export/Import.</p>`}
   </div>
+  <div class="card"><h2>Mitglieder SSV Kellerberg (${members().length})</h2>
+   <div class="row"><label class="btn sec" style="display:inline-flex;align-items:center">Mitgliederliste laden (.csv / .xlsx)<input type="file" accept=".csv,.xlsx,.xls" data-act="importMembers" style="display:none"></label>
+   ${get('members')?`<span class="mut">Stand ${new Date(get('members').u).toLocaleDateString('de-AT')}</span>`:''}</div>
+   <label class="f" style="margin-top:8px;max-width:420px">Alter für die Klasse<select data-act="setStichtag"><option value="tag" ${settings().stichtag!=='jahr'?'selected':''}>Alter am Bewerbstag (Geburtsdatum)</option><option value="jahr" ${settings().stichtag==='jahr'?'selected':''}>Alter, das im Bewerbsjahr erreicht wird (Jahrgang)</option></select></label>
+   <p class="mut">Gespeichert werden nur Mitgliedsnummer, Name, Geschlecht und Geburtsdatum (keine E-Mail, kein Telefon). Damit wird die Klasse automatisch bestimmt: A bis 49, S1 50–59, S2 60–69, S3 70–74, S4 ab 75, Frauen F. Die Jahreswertung erkennt so auch die Vereinsmitglieder. Wer freiwillig in einer anderen Klasse startet, wird in der Teilnehmerliste von Hand umgestellt.</p></div>
   <div class="card"><h2>Datensicherung</h2><div class="row">
    <button class="btn sec" data-act="export">Alle Daten exportieren (.json)</button>
    <label class="btn sec" style="display:inline-flex;align-items:center">Daten importieren / zusammenführen<input type="file" accept=".json" data-act="importJson" style="display:none"></label></div>
@@ -763,6 +827,7 @@ document.addEventListener('change', async ev => {
     case 'setSquad': { const q = squadsOf(m.id).find(o=>o.key===el.value); const r = q.list[0]; put(Object.assign({}, sh, {squad:r.squad, sqDatum:r.sqDatum, sqStart:r.sqStart, sqEnde:r.sqEnde, halle:'', stand:''})); render(); break; }
     case 'setVerein': { const s0 = settings(); s0.vereine[el.dataset.v] = el.value.trim(); put(s0); break; }
     case 'setUrk': { const s0 = settings(); s0.urk[el.dataset.k] = el.value.trim() || KL_URK_DEF[el.dataset.k]; put(s0); break; }
+    case 'setStichtag': { const s0 = settings(); s0.stichtag = el.value; put(s0); render(); break; }
     case 'setHeim': { const s0 = settings(); s0.heim = el.value.trim() || 'kellerberg|ssvk'; put(s0); break; }
     case 'hSq': hSel.sq = el.value; render(); break;
     case 'hH': hSel.h = el.value; render(); break;
@@ -788,6 +853,12 @@ document.addEventListener('change', async ev => {
         const r = importInto(mm, parsed); render(); showImportResult(mm, r);
         if(a === 'importNew') toast('Bewerb angelegt: ' + mm.name + ' (' + PROG[mm.prog].name + ') – bei Bedarf unter „Bewerbe → Bearbeiten“ anpassen', 5000);
       }catch(e){ console.error(e); toast('Datei konnte nicht gelesen werden: ' + e.message, 5000); }
+      el.value = ''; break; }
+    case 'importMembers': {
+      const f = el.files[0]; if(!f) return;
+      try{ const pm = parseMembers(await readSheet(f)); if(!pm.list.length){ toast('Keine Mitglieder in der Datei gefunden'); return; }
+        put({id:'members', t:'members', list:pm.list}); render(); toast(pm.list.length + ' Mitglieder übernommen' + (pm.skip ? ', ' + pm.skip + ' Einträge ohne Person übersprungen' : ''), 4000);
+      }catch(e){ toast('Datei konnte nicht gelesen werden: ' + e.message, 5000); }
       el.value = ''; break; }
     case 'importJson': {
       const f = el.files[0]; if(!f) return;
