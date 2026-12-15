@@ -2,7 +2,7 @@
 
 Auswertung für das SGKP-/FFWGK-Schießen: Compsign-Import, Teilnehmerlisten (Alphabet / Startzeit),
 Einteilung Halle 3/4 (max. 6 Stände), Eingabe Halbprogramm / Vollprogramm / Wende,
-Klassen A, F, S1–S4, Ergebnislisten, Urkunden (Platz 1–6), Jahreswertung SSVK.
+Klassen A, F, S1 (50–59), S2 (60–69), S3 (70–79), S4 (ab 80), Ergebnislisten, Urkunden (Platz 1–6), Jahreswertung SSVK.
 
 ## Fertige Programme (Ordner `dist`)
 - `SGKP.exe` – Windows-PC: App + Abgleich im WLAN (Port 8160). Daten in `SGKP-Daten` neben der exe.

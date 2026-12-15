@@ -2492,7 +2492,7 @@ const PROG = {
   wende: {name:'Wende',        n:3, pT:'150"', dT:'7"',  max:300, desc:'3×5 Schuss in 150 s + 3×5 Schuss im 7-s-Intervall'}
 };
 const KL = ['A','F','S1','S2','S3','S4'];
-const KL_NAME = {A:'Allgemeine Klasse',F:'Frauen',S1:'Senioren I (50–59)',S2:'Senioren II (60–69)',S3:'Senioren III (70–74)',S4:'Senioren IV (75–80)'};
+const KL_NAME = {A:'Allgemeine Klasse',F:'Frauen',S1:'Senioren I (50–59)',S2:'Senioren II (60–69)',S3:'Senioren III (70–79)',S4:'Senioren IV (ab 80)'};
 const KL_URK_DEF = {A:'Allgemeinen Klasse',F:'Klasse Frauen',S1:'Klasse Senioren I',S2:'Klasse Senioren II',S3:'Klasse Senioren III',S4:'Klasse Senioren IV'};
 const MONATE = ['Jänner','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
 const TAGE = ['Sonntag','Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag'];
@@ -2568,7 +2568,7 @@ function klFromAge(jg, gs, iso, geb){
   const y = +yearOf(iso) || new Date().getFullYear(); jg = +jg; if(!jg) return '';
   let a = y - jg;
   if(geb && settings().stichtag !== 'jahr' && iso && geb.slice(5) > iso.slice(5)) a--;
-  if(a >= 75) return 'S4'; if(a >= 70) return 'S3'; if(a >= 60) return 'S2'; if(a >= 50) return 'S1'; return 'A';
+  if(a >= 80) return 'S4'; if(a >= 70) return 'S3'; if(a >= 60) return 'S2'; if(a >= 50) return 'S1'; return 'A';
 }
 /* ---------------- Mitglieder ---------------- */
 let MEMC = null, MEMU = -1;
@@ -3101,7 +3101,7 @@ function vAbgleich(){
    <div class="row"><label class="btn sec" style="display:inline-flex;align-items:center">Mitgliederliste laden (.csv / .xlsx)<input type="file" accept=".csv,.xlsx,.xls" data-act="importMembers" style="display:none"></label>
    ${get('members')?`<span class="mut">Stand ${new Date(get('members').u).toLocaleDateString('de-AT')}</span>`:''}</div>
    <label class="f" style="margin-top:8px;max-width:420px">Alter für die Klasse<select data-act="setStichtag"><option value="erster" ${!settings().stichtag||settings().stichtag==='erster'?'selected':''}>Alter am ersten Bewerb des Jahres (gilt das ganze Jahr)</option><option value="tag" ${settings().stichtag==='tag'?'selected':''}>Alter am jeweiligen Bewerbstag</option><option value="jahr" ${settings().stichtag==='jahr'?'selected':''}>Alter, das im Bewerbsjahr erreicht wird (Jahrgang)</option></select></label>
-   <p class="mut">Gespeichert werden nur Mitgliedsnummer, Name, Geschlecht und Geburtsdatum (keine E-Mail, kein Telefon). Damit wird die Klasse automatisch bestimmt und bleibt das ganze Jahr gleich (Stichtag: erster Bewerb des Jahres): A bis 49, S1 50–59, S2 60–69, S3 70–74, S4 ab 75, Frauen F. Die Jahreswertung erkennt so auch die Vereinsmitglieder. Wer freiwillig in einer anderen Klasse startet, wird in der Teilnehmerliste von Hand umgestellt.</p></div>
+   <p class="mut">Gespeichert werden nur Mitgliedsnummer, Name, Geschlecht und Geburtsdatum (keine E-Mail, kein Telefon). Damit wird die Klasse automatisch bestimmt und bleibt das ganze Jahr gleich (Stichtag: erster Bewerb des Jahres): A bis 49, S1 50–59, S2 60–69, S3 70–79, S4 ab 80, Frauen F. Die Jahreswertung erkennt so auch die Vereinsmitglieder. Wer freiwillig in einer anderen Klasse startet, wird in der Teilnehmerliste von Hand umgestellt.</p></div>
   <div class="card"><h2>Datensicherung</h2><div class="row">
    <button class="btn sec" data-act="export">Alle Daten exportieren (.json)</button>
    <label class="btn sec" style="display:inline-flex;align-items:center">Daten importieren / zusammenführen<input type="file" accept=".json" data-act="importJson" style="display:none"></label></div>
