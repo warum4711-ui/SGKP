@@ -2670,12 +2670,16 @@ function cmpEval(a,b){
   return coll.compare(a.s.nach+' '+a.s.vor, b.s.nach+' '+b.s.vor);
 }
 function ranking(m, kl){
-  const list = shootersOf(m.id).filter(s => !s.ak).map(s => Object.assign(evalShooter(s,m), {kl: klOf(s,m)}))
+  const list = shootersOf(m.id).filter(s => !s.ak && !s.status).map(s => Object.assign(evalShooter(s,m), {kl: klOf(s,m)}))
     .filter(e => e.best && (!kl || e.kl === kl)).sort(cmpEval);
   list.forEach((e,i) => e.rank = i+1);
   return list;
 }
-function tiedTotals(m){ const c={}; shootersOf(m.id).filter(s=>!s.ak).forEach(s=>{ const e=evalShooter(s,m); if(e.best) c[e.tot]=(c[e.tot]||0)+1; }); return c; }
+const STATUS = {DQ:'disqualifiziert', DNF:'aufgegeben'};
+function outList(m, kl){ return shootersOf(m.id).filter(s => !s.ak && s.status && (!kl || klOf(s,m) === kl)).map(s => Object.assign(evalShooter(s,m), {kl: klOf(s,m), rank: s.status, out: true}))
+  .sort((a,b)=> a.s.status.localeCompare(b.s.status) || coll.compare(a.s.nach+a.s.vor, b.s.nach+b.s.vor)); }
+function rankingFull(m, kl){ return ranking(m, kl).concat(outList(m, kl)); }
+function tiedTotals(m){ const c={}; shootersOf(m.id).filter(s=>!s.ak && !s.status).forEach(s=>{ const e=evalShooter(s,m); if(e.best) c[e.tot]=(c[e.tot]||0)+1; }); return c; }
 
 /* ---------------- Sync ---------------- */
 let syncState = 'off', syncTimer = null, syncBusy = false, stationInfo = null, lastSyncOk = 0;
@@ -2882,7 +2886,7 @@ function vTeilnehmer(m){
       <button class="btn sm sec" style="float:right" data-act="autoHalle" data-key="${esc(q.key)}">freie Plätze automatisch verteilen</button></td></tr>` +
       list.map(s => { const kl = klOf(s,m), ev = evalShooter(s,m); const auto = autoKl(s,m);
         return `<tr ${s.ak?'style="opacity:.45"':''}>
-        <td><span class="link" data-act="openShooter" data-id="${s.id}">${esc(s.nach)} ${esc(s.vor)}</span>${s.ak?' <span class="badge warn">außer Konkurrenz</span>':''}</td>
+        <td><span class="link" data-act="openShooter" data-id="${s.id}">${esc(s.nach)} ${esc(s.vor)}</span>${s.ak?' <span class="badge warn">außer Konkurrenz</span>':''}${s.status?` <span class="badge warn">${s.status}</span>`:''}</td>
         <td>${esc(clubShort(s.verein))}</td>
         <td><select data-act="setKl" data-id="${s.id}">${KL.map(k=>`<option ${k===kl?'selected':''}>${k}</option>`).join('')}</select>
           ${s.klMan && s.kl !== auto ? `<span class="badge man" title="automatisch wäre ${auto}">manuell</span> <span class="link" data-act="klAuto" data-id="${s.id}" title="auf automatisch zurücksetzen">↺</span>` : `<span class="badge">auto</span>`}</td>
@@ -2924,14 +2928,16 @@ function shooterForm(s, m){
   <label class="f">Halle<select id="sHa"><option value="">–</option><option ${s.halle==='3'?'selected':''}>3</option><option ${s.halle==='4'?'selected':''}>4</option></select></label>
   <label class="f">Stand<select id="sSt"><option value="">–</option>${[1,2,3,4,5,6].map(n=>`<option ${String(s.stand)===String(n)?'selected':''}>${n}</option>`).join('')}</select></label>
   ${sqs.length?`<label class="f">Squad<select id="sSq">${sqs.map(o=>`<option value="${esc(o.key)}" ${o.key===sqKey(s)?'selected':''}>${esc(o.label)}</option>`).join('')}</select></label>`:''}
-  <label class="chk" style="margin-top:14px"><input type="checkbox" id="sAk" ${s.ak?'checked':''}> außer Konkurrenz</label></div>
+  <label class="chk" style="margin-top:14px"><input type="checkbox" id="sAk" ${s.ak?'checked':''}> außer Konkurrenz</label>
+  <label class="f">Status<select id="sStat"><option value="">gewertet</option><option value="DQ" ${s.status==='DQ'?'selected':''}>DQ – disqualifiziert</option><option value="DNF" ${s.status==='DNF'?'selected':''}>DNF – aufgegeben</option></select></label>
+  <label class="f grow">Grund (z. B. Regel 11.3.1)<input id="sStatN" value="${esc(s.statusNote)}"></label></div>
   ${!sqs.length || !s.id ? `<div class="row" style="margin-top:6px"><label class="f">Squad-Datum<input id="sSqD" value="${esc(s.sqDatum)}" placeholder="24.10.2026"></label><label class="f">Start<input id="sSqS" value="${esc(s.sqStart)}" placeholder="09:00"></label><label class="f">Ende<input id="sSqE" value="${esc(s.sqEnde)}" placeholder="10:20"></label></div>`:''}`;
 }
 function readShooterForm(s, m){
   const c = Object.assign({}, s);
   c.nach = $('#sNach').value.trim(); c.vor = $('#sVor').value.trim(); c.verein = $('#sVer').value.trim();
   c.jg = $('#sJg').value.trim(); c.gs = $('#sGs').value; const k = $('#sKl').value; c.klMan = !!k; c.kl = k;
-  c.halle = $('#sHa').value; c.stand = $('#sSt').value; c.ak = $('#sAk').checked;
+  c.halle = $('#sHa').value; c.stand = $('#sSt').value; c.ak = $('#sAk').checked; c.status = $('#sStat').value; c.statusNote = c.status ? $('#sStatN').value.trim() : '';
   if($('#sMem')){ const v = $('#sMem').value.trim(); const mt = v.match(/\(([^)]+)\)\s*$/); if(!v) c.memNo = '-'; else if(mt){ c.memNo = mt[1]; } }
   if($('#sSq')){ const q = squadsOf(m.id).find(o=>o.key===$('#sSq').value); if(q && q.key !== sqKey(s)){ const r=q.list[0]; Object.assign(c,{squad:r.squad,sqDatum:r.sqDatum,sqStart:r.sqStart,sqEnde:r.sqEnde}); } }
   if($('#sSqD')){ c.sqDatum = $('#sSqD').value.trim(); c.sqStart = $('#sSqS').value.trim(); c.sqEnde = $('#sSqE').value.trim(); if(!c.squad) c.squad = c.sqStart && c.sqEnde ? c.sqStart+'h-'+c.sqEnde+'h' : ''; }
@@ -3003,7 +3009,7 @@ function shooterCard(s, m){
   const ev = evalShooter(s,m);
   return `<div class="sc"><div class="hd"><select class="st" data-act="setStand" data-id="${s.id}" title="Stand">${['',1,2,3,4,5,6].map(k=>`<option value="${k}" ${String(s.stand||'')===String(k)?'selected':''}>${k?'Stand '+k:'Stand –'}</option>`).join('')}</select>
     <button class="btn sm sec" data-act="mvStand" data-id="${s.id}" data-d="-1" title="nach vorne">▲</button><button class="btn sm sec" data-act="mvStand" data-id="${s.id}" data-d="1" title="nach hinten">▼</button><span class="nm" data-act="openShooter" data-id="${s.id}">${esc(s.nach)} ${esc(s.vor)}</span>
-    <span class="badge">${klOf(s,m)}</span>${s.paid?'':'<span class="badge warn">nicht bezahlt</span>'}<span class="mut">${esc(clubShort(s.verein))}</span><span class="tot" data-tot="${s.id}">${ev.best?ev.tot:'–'}</span></div>
+    <span class="badge">${klOf(s,m)}</span>${s.paid?'':'<span class="badge warn">nicht bezahlt</span>'}<select data-act="setStatus" data-id="${s.id}" title="DQ / DNF" style="min-height:28px;padding:1px 2px;${s.status?'background:#ffd9d9;color:#a11;font-weight:700':''}"><option value="">✓</option><option ${s.status==='DQ'?'selected':''}>DQ</option><option ${s.status==='DNF'?'selected':''}>DNF</option></select><span class="mut">${esc(clubShort(s.verein))}</span><span class="tot" data-tot="${s.id}">${ev.best?ev.tot:'–'}</span></div>
     ${entryTable(s,m,true)}</div>`;
 }
 function openShooter(id){
@@ -3023,16 +3029,16 @@ let erTab = 'G';
 function vErgebnisse(m){
   const P = PROG[m.prog]; const dg = m.maxDg||2; const ties = tiedTotals(m);
   const avail = KL.filter(k => ranking(m,k).length);
-  const list = erTab === 'G' ? ranking(m) : ranking(m, erTab);
-  const missing = shootersOf(m.id).filter(s => !s.ak && !evalShooter(s,m).best).length;
+  const list = erTab === 'G' ? rankingFull(m) : rankingFull(m, erTab);
+  const missing = shootersOf(m.id).filter(s => !s.ak && !s.status && !evalShooter(s,m).best).length;
   return `<div class="card"><div class="row"><h2 class="grow">Ergebnisse – ${P.name}</h2>
     <button class="btn" data-act="printErg">Ergebnislisten drucken…</button></div>
   <div class="row" style="margin:6px 0 10px">${['G',...KL].map(k=>`<button class="btn sm ${erTab===k?'':'sec'}" data-act="erTab" data-k="${k}" ${k!=='G'&&!avail.includes(k)?'disabled':''}>${k==='G'?'Gesamt':k} (${(k==='G'?ranking(m):ranking(m,k)).length})</button>`).join('')}</div>
   ${missing?`<p class="mut">${missing} Teilnehmer ohne Ergebnis werden nicht gereiht.</p>`:''}
   <div class="scroll"><table class="t"><tr><th class="c">Rang</th><th>Name</th><th>Vorname</th><th>Verein</th><th class="c">Klasse</th>${Array.from({length:dg},()=>`<th class="n">${P.pT}</th><th class="n">${P.dT}</th>`).join('')}<th>Max</th></tr>
-  ${list.map(e => `<tr><td class="c"><b>${e.rank}</b></td><td><span class="link" data-act="openShooter" data-id="${e.s.id}">${esc(e.s.nach)}</span></td><td>${esc(e.s.vor)}</td><td>${esc(clubShort(e.s.verein))}</td><td class="c">${e.kl}</td>
+  ${list.map(e => `<tr ${e.out?'style="color:#a11"':''}><td class="c"><b>${e.rank}</b></td><td><span class="link" data-act="openShooter" data-id="${e.s.id}">${esc(e.s.nach)}</span></td><td>${esc(e.s.vor)}</td><td>${esc(clubShort(e.s.verein))}</td><td class="c">${e.kl}</td>
     ${Array.from({length:dg},(_,i)=>{ const d = e.dgs.find(x=>x.dg===i+1); return `<td class="n">${d?d.p:0}</td><td class="n">${d?d.d:0}</td>`; }).join('')}
-    <td><b>${e.tot}</b> ${ties[e.tot]>1?`<small class="mut">${e.best.ds.join(' ')}</small>`:''}</td></tr>`).join('')}
+    <td>${e.out ? `<b>${e.s.status}</b> <small>${esc(e.s.statusNote||STATUS[e.s.status])}</small>` : `<b>${e.tot}</b> ${ties[e.tot]>1?`<small class="mut">${e.best.ds.join(' ')}</small>`:''}`}</td></tr>`).join('')}
   </table></div>
   <p class="mut">Ringgleichheit (ÖSB-Regel 8.2.1): Es entscheidet im besten Durchgang die Summe der beiden letzten ${P.dT}-Serien, dann die beiden davor usw., danach der nächstbeste Durchgang. Die kleinen Zahlen zeigen die ${P.dT}-Serien bei Ringgleichheit.</p></div>`;
 }
@@ -3076,7 +3082,7 @@ function jwData(){
   const n = sel.n || jw.n;
   const people = {};
   ms.forEach(m => shootersOf(m.id).forEach(s => {
-    if(s.ak) return; if(jw.home && !isHomeShooter(s)) return;
+    if(s.ak || s.status) return; if(jw.home && !isHomeShooter(s)) return;
     const ev = evalShooter(s,m); const k = personKey(s);
     const p = people[k] = people[k] || {k, nach:s.nach, vor:s.vor, verein:s.verein, res:{}, klLast:'', dLast:'9999'};
     if(m.datum < p.dLast){ p.klLast = klOf(s,m); p.dLast = m.datum; p.nach = s.nach; p.vor = s.vor; }
@@ -3200,7 +3206,7 @@ function funktionaere(m){
 }
 function ergListe(m, kl){
   const P = PROG[m.prog]; const dg = m.maxDg||2; const ties = tiedTotals(m);
-  const list = kl === 'G' ? ranking(m) : ranking(m, kl);
+  const list = kl === 'G' ? rankingFull(m) : rankingFull(m, kl);
   const P1 = 40, PN = 46; const chunks = []; let i0 = 0;
   while(i0 < list.length || !chunks.length){ const n = chunks.length ? PN : P1; chunks.push(list.slice(i0, i0+n)); i0 += n; if(i0 >= list.length) break; }
   const pages = chunks.length; const lastCap = pages === 1 ? P1 : PN; const sigOwn = chunks[pages-1].length > lastCap - 7;
@@ -3214,7 +3220,7 @@ function ergListe(m, kl){
     const rows = chunks[p];
     out += pg(`${head(p)}<table class="el">${th}${rows.map(e=>`<tr><td class="rk">${e.rank}</td><td style="max-width:32mm">${esc(e.s.nach)}</td><td style="max-width:26mm">${esc(e.s.vor)}</td><td style="max-width:24mm">${esc(clubShort(e.s.verein))}</td><td class="c">${e.kl}</td>
       ${Array.from({length:dg},(_,i)=>{ const d=e.dgs.find(x=>x.dg===i+1); return `<td class="n">${d?d.p:0}</td><td class="n">${d?d.d:0}</td>`; }).join('')}
-      <td class="mx">${e.tot}${ties[e.tot]>1?`<small>${e.best.ds.join(' ')}</small>`:''}</td></tr>`).join('')}</table>
+      <td class="mx">${e.out ? e.s.status : e.tot + (ties[e.tot]>1?`<small>${e.best.ds.join(' ')}</small>`:'')}</td></tr>`).join('')}</table>
       ${p===pages-1 && !sigOwn ? `<img class="sig" src="${IMG.sig}">` : ''}${foot(p)}`);
   }
   if(sigOwn) out += pg(`<img class="sig" src="${IMG.sig}">${foot(pages)}`);
@@ -3378,6 +3384,10 @@ document.addEventListener('change', async ev => {
     case 'setKl': { const auto = autoKl(sh, m); put(Object.assign({}, sh, el.value === auto ? {klMan:false, kl:''} : {klMan:true, kl:el.value})); render(); break; }
     case 'setHalle': put(Object.assign({}, sh, {halle:el.value, stand: el.value ? freeStand(m, sh, el.value) : ''})); render(); break;
     case 'setPaid': put(Object.assign({}, sh, {paid:el.checked, starts: +sh.starts || 1, paidAt: el.checked ? new Date().toISOString() : ''})); render(); setTimeout(()=>{ const i=$('#kaSearch'); if(i && kaFilter){ i.focus(); i.select(); } },50); break;
+    case 'setStatus': {
+      let note = sh.statusNote || '';
+      if(el.value){ const g = prompt(el.value === 'DQ' ? 'Disqualifikation – Grund (z. B. Regel 11.3.1), optional:' : 'Aufgabe – Grund, optional:', note); if(g === null){ el.value = sh.status || ''; break; } note = g.trim(); }
+      put(Object.assign({}, sh, {status: el.value, statusNote: el.value ? note : ''})); render(); break; }
     case 'kaOpen': kaOnlyOpen = el.checked; render(); break;
     case 'setFee': put(Object.assign({}, m, {startgeld: el.value})); render(); break;
     case 'setStand': {
