@@ -1,0 +1,817 @@
+'use strict';
+/* =========================================================
+   SGKP – SSV Kellerberg
+   Eine Datei, läuft offline im Browser. Abgleich über die
+   SGKP-Station (Windows) im WLAN.
+   ========================================================= */
+const VERSION = '1.0';
+const PROG = {
+  halb:  {name:'Halbprogramm', n:3, pT:'150"', dT:'20"', max:300, desc:'3×5 Schuss in 150 s + 3×5 Schuss in 20 s'},
+  voll:  {name:'Vollprogramm', n:6, pT:'150"', dT:'20"', max:600, desc:'6×5 Schuss in 150 s + 6×5 Schuss in 20 s'},
+  wende: {name:'Wende',        n:3, pT:'150"', dT:'7"',  max:300, desc:'3×5 Schuss in 150 s + 3×5 Schuss im 7-s-Intervall'}
+};
+const KL = ['A','F','S1','S2','S3','S4'];
+const KL_NAME = {A:'Allgemeine Klasse',F:'Frauen',S1:'Senioren I (50–59)',S2:'Senioren II (60–69)',S3:'Senioren III (70–74)',S4:'Senioren IV (75–80)'};
+const KL_URK_DEF = {A:'Allgemeinen Klasse',F:'Klasse Frauen',S1:'Klasse Senioren I',S2:'Klasse Senioren II',S3:'Klasse Senioren III',S4:'Klasse Senioren IV'};
+const MONATE = ['Jänner','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
+const TAGE = ['Sonntag','Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag'];
+
+/* ---------------- Speicher ---------------- */
+const LS_DB = 'sgkp_db_v1', LS_LOCAL = 'sgkp_local_v1';
+let DB = {recs:{}, dirty:{}, seq:0};
+let LOCAL = {dev:'', devName:'', station:'', cur:'', view:'bewerbe'};
+function lsGet(k){ try{ return JSON.parse(localStorage.getItem(k)||'null'); }catch(e){ return null; } }
+function lsSet(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); return true; }catch(e){ toast('Speichern im Browser nicht möglich: '+e.message); return false; } }
+function loadAll(){
+  const d = lsGet(LS_DB); if(d && d.recs) DB = Object.assign({recs:{},dirty:{},seq:0}, d);
+  const l = lsGet(LS_LOCAL); if(l) Object.assign(LOCAL, l);
+  if(!LOCAL.dev){ LOCAL.dev = 'd'+Math.random().toString(36).slice(2,10); saveLocal(); }
+}
+let saveT=null;
+function saveDB(){ clearTimeout(saveT); saveT=setTimeout(()=>lsSet(LS_DB, DB), 150); }
+function saveDBnow(){ clearTimeout(saveT); lsSet(LS_DB, DB); }
+function saveLocal(){ lsSet(LS_LOCAL, LOCAL); }
+window.addEventListener('beforeunload', saveDBnow);
+document.addEventListener('visibilitychange', ()=>{ if(document.hidden) saveDBnow(); });
+
+const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2,7);
+function put(rec){ rec.u = Date.now(); rec.dev = LOCAL.dev; DB.recs[rec.id] = rec; DB.dirty[rec.id] = 1; saveDB(); syncSoon(); return rec; }
+function delRec(id){ const r = DB.recs[id]; if(r){ r.del = 1; put(r); } }
+const get = id => { const r = DB.recs[id]; return r && !r.del ? r : null; };
+const all = t => Object.values(DB.recs).filter(r => r.t === t && !r.del);
+const matches = () => all('match').sort((a,b)=> (b.datum||'').localeCompare(a.datum||''));
+const shootersOf = mid => all('shooter').filter(s => s.mid === mid);
+const resultOf = (sid,dg) => get('r_'+sid+'_'+dg);
+function settings(){
+  let s = get('settings');
+  if(!s){ s = {id:'settings', t:'settings', vereine:{'SSV Kellerberg':'SSVK','SSV-Kellerberg':'SSVK','SSVK':'SSVK'}, urk:Object.assign({},KL_URK_DEF), heim:'kellerberg|ssvk'}; }
+  s.vereine = s.vereine||{}; s.urk = Object.assign({}, KL_URK_DEF, s.urk||{}); s.heim = s.heim||'kellerberg|ssvk';
+  return s;
+}
+const curMatch = () => get(LOCAL.cur);
+
+/* ---------------- Hilfen ---------------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(msg, ms){ document.querySelectorAll('.toast').forEach(x=>x.remove()); const t=document.createElement('div'); t.className='toast'; t.textContent=msg; document.body.appendChild(t); setTimeout(()=>t.remove(), ms||2600); }
+const norm = s => String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\s+/g,' ').trim();
+const coll = new Intl.Collator('de', {sensitivity:'base'});
+function nameCase(s){
+  s = String(s||'').trim().replace(/\s+/g,' ');
+  return s.split(' ').map(w => (w.length>1 && w === w.toUpperCase() && /[A-ZÄÖÜ]/.test(w)) ? w.split('-').map(p=>p.charAt(0)+p.slice(1).toLowerCase()).join('-') : w).join(' ');
+}
+function isoFromDe(s){ const m = String(s||'').match(/(\d{1,2})\.(\d{1,2})\.(\d{4})/); return m ? `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}` : ''; }
+function deDate(iso){ if(!iso) return ''; const [y,m,d]=iso.split('-'); return `${d}.${m}.${y}`; }
+function longDate(iso,withDay){ if(!iso) return ''; const d=new Date(iso+'T12:00:00'); return (withDay?TAGE[d.getDay()]+', ':'')+d.getDate()+'. '+MONATE[d.getMonth()]+' '+d.getFullYear(); }
+const yearOf = iso => (iso||'').slice(0,4);
+function clubShort(v){ const s=settings(); if(!v) return ''; if(s.vereine[v]!=null && s.vereine[v]!=='') return s.vereine[v]; return v; }
+function isHome(v){ try{ return new RegExp(settings().heim,'i').test(v||''); }catch(e){ return /kellerberg/i.test(v||''); } }
+const sum = a => (a||[]).reduce((x,y)=>x+(+y||0),0);
+const filled = a => (a||[]).filter(v=>v!==null && v!=='' && v!==undefined).length;
+
+/* ---------------- Klassen ---------------- */
+function klFromCompsign(k){
+  k = norm(k);
+  if(!k) return '';
+  if(/frau|dame/.test(k)) return 'F';
+  if(/senior(en)?\s*(iv|4)\b|s4/.test(k)) return 'S4';
+  if(/senior(en)?\s*(iii|3)\b|s3/.test(k)) return 'S3';
+  if(/senior(en)?\s*(ii|2)\b|s2/.test(k)) return 'S2';
+  if(/senior(en)?\s*(i|1)\b|s1/.test(k)) return 'S1';
+  if(/allg|junior|offen|herren/.test(k)) return 'A';
+  return '';
+}
+function klFromAge(jg, gs, iso){
+  if(gs === 'w') return 'F';
+  const y = +yearOf(iso) || new Date().getFullYear(); jg = +jg; if(!jg) return '';
+  const a = y - jg;
+  if(a >= 75) return 'S4'; if(a >= 70) return 'S3'; if(a >= 60) return 'S2'; if(a >= 50) return 'S1'; return 'A';
+}
+function autoKl(s, m){ return (s.jg || s.gs==='w') ? (klFromAge(s.jg, s.gs, m && m.datum) || klFromCompsign(s.klCS) || 'A') : (klFromCompsign(s.klCS) || 'A'); }
+function klOf(s, m){ return s.klMan && s.kl ? s.kl : autoKl(s, m || get(s.mid)); }
+
+/* ---------------- Squads ---------------- */
+function sqKey(s){ return (isoFromDe(s.sqDatum)||'9999') + ' ' + (s.sqStart||'99:99') + ' ' + (s.squad||''); }
+function sqLabel(s){
+  const lab = String(s.squad||'').replace(/^\s*\d{1,2}:\d{2}h?\s*-\s*\d{1,2}:\d{2}h?\s*/,'').trim();
+  const t = (s.sqStart ? s.sqStart + (s.sqEnde?'–'+s.sqEnde:'') : '');
+  return [s.sqDatum ? s.sqDatum.slice(0,6) : '', t, lab].filter(Boolean).join('  ');
+}
+function squadsOf(mid){
+  const m = {}; shootersOf(mid).forEach(s => { const k = sqKey(s); (m[k] = m[k] || {key:k, label:sqLabel(s), list:[]}).list.push(s); });
+  return Object.values(m).sort((a,b)=>a.key.localeCompare(b.key));
+}
+
+/* ---------------- Wertung ---------------- */
+function evalShooter(s, m){
+  const P = PROG[m.prog]; const dgs = [];
+  for(let dg=1; dg<=(m.maxDg||3); dg++){
+    const r = resultOf(s.id, dg);
+    if(r && (filled(r.p) || filled(r.d))){
+      const p = sum(r.p), d = sum(r.d);
+      dgs.push({dg, p, d, tot:p+d, ps:(r.p||[]).map(v=>+v||0), ds:Array.from({length:P.n},(_,i)=>+((r.d||[])[i])||0), complete: filled(r.p)===P.n && filled(r.d)===P.n});
+    }
+  }
+  let best = null;
+  dgs.forEach(x => { if(!best || cmpDg(x,best) < 0) best = x; });
+  return {s, dgs, best, tot: best ? best.tot : null};
+}
+function cmpDg(a,b){
+  if(b.tot !== a.tot) return b.tot - a.tot;
+  for(let i=0;i<a.ds.length;i++){ if((b.ds[i]||0)!==(a.ds[i]||0)) return (b.ds[i]||0)-(a.ds[i]||0); }
+  return 0;
+}
+function cmpEval(a,b){
+  if(!a.best && !b.best) return coll.compare(a.s.nach+a.s.vor, b.s.nach+b.s.vor);
+  if(!a.best) return 1; if(!b.best) return -1;
+  const c = cmpDg(a.best,b.best); if(c) return c;
+  const ra = a.dgs.filter(x=>x!==a.best).sort(cmpDg), rb = b.dgs.filter(x=>x!==b.best).sort(cmpDg);
+  for(let i=0;i<Math.max(ra.length,rb.length);i++){ if(!ra[i]) return 1; if(!rb[i]) return -1; const c2 = cmpDg(ra[i],rb[i]); if(c2) return c2; }
+  return coll.compare(a.s.nach+' '+a.s.vor, b.s.nach+' '+b.s.vor);
+}
+function ranking(m, kl){
+  const list = shootersOf(m.id).filter(s => !s.ak).map(s => Object.assign(evalShooter(s,m), {kl: klOf(s,m)}))
+    .filter(e => e.best && (!kl || e.kl === kl)).sort(cmpEval);
+  list.forEach((e,i) => e.rank = i+1);
+  return list;
+}
+function tiedTotals(m){ const c={}; shootersOf(m.id).filter(s=>!s.ak).forEach(s=>{ const e=evalShooter(s,m); if(e.best) c[e.tot]=(c[e.tot]||0)+1; }); return c; }
+
+/* ---------------- Sync ---------------- */
+let syncState = 'off', syncTimer = null, syncBusy = false, stationInfo = null, lastSyncOk = 0;
+function stationURL(){ return (LOCAL.station||'').replace(/\/+$/,''); }
+async function detectStation(){
+  if(/^https?:/.test(location.protocol) && !LOCAL.stationManual){
+    try{ const r = await fetch(location.origin + '/api/ping', {cache:'no-store'}); if(r.ok){ const j = await r.json(); if(j && j.app === 'sgkp-station'){ LOCAL.station = location.origin; stationInfo = j; saveLocal(); } } }catch(e){}
+  }
+}
+function syncSoon(){ clearTimeout(syncTimer); syncTimer = setTimeout(doSync, 1200); }
+async function doSync(manual){
+  const base = stationURL();
+  if(!base){ setSync('off'); if(manual) toast('Keine Station eingestellt (Seite „Abgleich“).'); return; }
+  if(syncBusy){ syncSoon(); return; }
+  syncBusy = true; setSync('busy');
+  const ids = Object.keys(DB.dirty); const sent = {};
+  const records = ids.map(id => { const r = DB.recs[id]; if(r) sent[id] = r.u; return r; }).filter(Boolean);
+  try{
+    const ctl = new AbortController(); const to = setTimeout(()=>ctl.abort(), 15000);
+    const res = await fetch(base + '/api/sync', {method:'POST', headers:{'Content-Type':'text/plain'}, body: JSON.stringify({dev:LOCAL.dev, name:LOCAL.devName||'', since:DB.seq||0, records}), signal:ctl.signal});
+    clearTimeout(to);
+    if(!res.ok) throw new Error('HTTP '+res.status);
+    const j = await res.json();
+    Object.keys(sent).forEach(id => { if(DB.recs[id] && DB.recs[id].u === sent[id]) delete DB.dirty[id]; });
+    let changed = 0;
+    (j.records||[]).forEach(r => {
+      const l = DB.recs[r.id];
+      if(!l || r.u > l.u || (r.u === l.u && String(r.dev) > String(l.dev))){ DB.recs[r.id] = r; delete DB.dirty[r.id]; changed++; }
+    });
+    DB.seq = j.seq || DB.seq; stationInfo = j.info || stationInfo; lastSyncOk = Date.now();
+    saveDBnow(); setSync('on');
+    if(changed) softRender();
+    if(manual) toast('Abgeglichen: '+records.length+' gesendet, '+changed+' empfangen');
+  }catch(e){ setSync('err'); if(manual) toast('Station nicht erreichbar ('+e.message+')'); }
+  finally{ syncBusy = false; }
+}
+function setSync(st){ syncState = st; const d = $('#syncDot'); if(d){ d.className = 'dot ' + ({on:'on',err:'err',busy:'busy'}[st]||''); } const t=$('#syncTxt'); if(t) t.textContent = ({on:'verbunden',err:'offline',busy:'…',off:'lokal'}[st]); }
+setInterval(()=>{ if(stationURL() && !document.hidden) doSync(); }, 6000);
+
+/* ---------------- Render-Gerüst ---------------- */
+const VIEWS = [
+  ['bewerbe','Bewerbe'],['teilnehmer','Teilnehmer & Einteilung'],['listen','Teilnehmerlisten'],['halle','Halle / Eingabe'],
+  ['ergebnisse','Ergebnisse'],['urkunden','Urkunden'],['jahr','Jahreswertung'],['abgleich','Abgleich & Einstellungen']
+];
+const NEED_MATCH = ['teilnehmer','listen','halle','ergebnisse','urkunden'];
+function render(){
+  const m = curMatch();
+  if(NEED_MATCH.includes(LOCAL.view) && !m) LOCAL.view = 'bewerbe';
+  $('#matchName').textContent = m ? (m.name + ' · ' + deDate(m.datum) + ' · ' + PROG[m.prog].name) : 'kein Bewerb gewählt';
+  $('#tabs').innerHTML = VIEWS.map(([k,t]) => `<button data-view="${k}" class="${LOCAL.view===k?'act':''}" ${NEED_MATCH.includes(k)&&!m?'disabled':''}>${t}</button>`).join('');
+  const fn = {bewerbe:vBewerbe, teilnehmer:vTeilnehmer, listen:vListen, halle:vHalle, ergebnisse:vErgebnisse, urkunden:vUrkunden, jahr:vJahr, abgleich:vAbgleich}[LOCAL.view];
+  $('#main').innerHTML = fn(m);
+  if(LOCAL.view === 'abgleich') drawQR();
+  setSync(syncState);
+}
+function softRender(){
+  const a = document.activeElement;
+  if(a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT') && $('#app').contains(a)){ pendingRender = true; return; }
+  if($('.modal')){ pendingRender = true; return; }
+  render();
+}
+let pendingRender = false;
+document.addEventListener('focusout', () => setTimeout(()=>{ if(pendingRender && !(document.activeElement && ['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)) && !$('.modal')){ pendingRender=false; render(); } }, 300));
+function go(v){ LOCAL.view = v; saveLocal(); render(); window.scrollTo(0,0); }
+
+/* ---------------- Ansicht: Bewerbe ---------------- */
+function vBewerbe(){
+  const ms = matches();
+  return `<div class="card"><h2>Bewerbe</h2>
+  <div class="row" style="margin-bottom:10px">
+    <button class="btn" data-act="newMatch">+ Neuer Bewerb</button>
+    <label class="btn sec" style="display:inline-flex;align-items:center">+ Neuer Bewerb aus Compsign-Datei<input type="file" accept=".xlsx,.xls,.csv" data-act="importNew" style="display:none"></label>
+  </div>
+  ${ms.length ? `<table class="t"><tr><th>Datum</th><th>Bewerb</th><th>Programm</th><th class="n">Teilnehmer</th><th class="n">mit Ergebnis</th><th class="c">Jahreswertung</th><th></th></tr>
+  ${ms.map(m => { const sh = shootersOf(m.id); const n = sh.filter(s=>evalShooter(s,m).best).length; return `<tr ${m.id===LOCAL.cur?'style="background:#fff8dc"':''}>
+    <td>${deDate(m.datum)}</td><td><span class="link" data-act="openMatch" data-id="${m.id}">${esc(m.name)}</span></td><td>${PROG[m.prog].name}</td>
+    <td class="n">${sh.length}</td><td class="n">${n}</td><td class="c">${m.jw===false?'nein':'ja'}</td>
+    <td class="n"><button class="btn sm sec" data-act="editMatch" data-id="${m.id}">Bearbeiten</button> <button class="btn sm" data-act="openMatch" data-id="${m.id}">Öffnen</button></td></tr>`; }).join('')}</table>`
+  : `<div class="empty">Noch kein Bewerb angelegt. Am schnellsten: „Neuer Bewerb aus Compsign-Datei“ und die Datei „Bewerbs-Anmeldungen.xlsx“ wählen.</div>`}
+  </div>`;
+}
+function matchForm(m){
+  const P = Object.entries(PROG).map(([k,p]) => `<option value="${k}" ${m.prog===k?'selected':''}>${p.name} – ${p.desc}</option>`).join('');
+  return `<div class="modal"><div class="box"><h2>${m.id?'Bewerb bearbeiten':'Neuer Bewerb'}</h2>
+  <div class="row"><label class="f grow">Bewerbsname<input id="fName" value="${esc(m.name)}"></label><label class="f">Datum<input type="date" id="fDatum" value="${esc(m.datum)}"></label></div>
+  <div class="row" style="margin-top:8px"><label class="f grow">Bewerb / Programm<select id="fProg">${P}</select></label>
+    <label class="f">Durchgänge je Schütze (1. Serie + Nachkauf)<select id="fDg">${[1,2,3,4,5].map(n=>`<option ${ (m.maxDg||3)==n?'selected':''}>${n}</option>`).join('')}</select></label></div>
+  <div class="row" style="margin-top:8px"><label class="f grow">Bewerbskürzel (Deckblatt/Listen)<input id="fKurz" value="${esc(m.kurz)}"></label><label class="f grow">Kaliber (Deckblatt)<input id="fKal" value="${esc(m.kaliber)}"></label>
+    <label class="chk" style="margin-top:14px"><input type="checkbox" id="fJw" ${m.jw===false?'':'checked'}> zählt zur Jahreswertung</label></div>
+  <h3 style="margin-top:12px">Funktionäre (Seite 2 der Ergebnisliste)</h3>
+  <div class="row"><label class="f">Wettkampfleiter Funktion<input id="fLf" value="${esc(m.leiterF)}"></label><label class="f grow">Wettkampfleiter Name<input id="fLn" value="${esc(m.leiterN)}"></label><label class="f grow">EDV-Auswertung<input id="fEdv" value="${esc(m.edv)}"></label></div>
+  <label class="f" style="margin-top:8px">Kampfrichter (ein Name je Zeile)<textarea id="fKr">${esc(m.richter)}</textarea></label>
+  <div class="row" style="margin-top:12px">${m.id?`<button class="btn red" data-act="delMatch" data-id="${m.id}">Bewerb löschen</button>`:''}<span class="grow"></span>
+    <button class="btn sec" data-act="closeModal">Abbrechen</button><button class="btn" data-act="saveMatch" data-id="${m.id||''}">Speichern</button></div>
+  </div></div>`;
+}
+function defaultMatch(){
+  return {name:'', datum:new Date().toISOString().slice(0,10), prog:'halb', maxDg:3, kurz:'FFWGK-SGKP', kaliber:'9mm Para bis .45 ACP', jw:true,
+    leiterF:'Obmann', leiterN:'Benno Kopinits', edv:'Frieder Schuschnig',
+    richter:'Bernd Traub\nJohann Voboril\nHeinz Pribitzer\nSteffi Schuschnig\nErnst Koglbauer\nRoland Weiss\nGerhard Fuchs\nBernd Lukschu'};
+}
+function lastMatchDefaults(){ const ms = matches(); const d = defaultMatch(); if(ms[0]){ ['kurz','kaliber','leiterF','leiterN','edv','richter'].forEach(k=>{ if(ms[0][k]) d[k]=ms[0][k]; }); } return d; }
+
+/* ---------------- Compsign-Import ---------------- */
+async function readSheet(file){
+  const buf = await file.arrayBuffer();
+  if(/\.csv$/i.test(file.name)){
+    let txt = new TextDecoder('utf-8').decode(buf); if(txt.indexOf('�')>=0) txt = new TextDecoder('windows-1252').decode(buf);
+    const wb = XLSX.read(txt, {type:'string', FS: (txt.split('\n')[0].split(';').length > txt.split('\n')[0].split(',').length ? ';' : ',')});
+    return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {raw:false, defval:''});
+  }
+  const wb = XLSX.read(buf, {type:'array'});
+  return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {raw:false, defval:''});
+}
+function col(r, ...names){ for(const n of names){ for(const k of Object.keys(r)){ if(norm(k) === norm(n)) return String(r[k]==null?'':r[k]).trim(); } } return ''; }
+function parseCompsign(rows){
+  const out = [], ab = [];
+  rows.forEach(r => {
+    const nach = nameCase(col(r,'Nachname','Last Name','Name')), vor = nameCase(col(r,'Vorname','First Name'));
+    if(!nach && !vor) return;
+    const status = col(r,'Anmeldestatus'), abm = col(r,'Abmeldedatum');
+    const x = {cid: col(r,'ID').replace(/\.0$/,''), nach, vor, email: col(r,'eMail','Email','E-Mail'), verein: col(r,'Ausgewählter Verein','Verein','Team'),
+      klCS: col(r,'Klasse','Class'), squad: col(r,'SquadNr','Squad'), sqDatum: col(r,'SquadDatum'), sqStart: col(r,'SquadStartZeit'), sqEnde: col(r,'SquadEndZeit'),
+      bewerb: col(r,'BewerbsName'), bewDatum: col(r,'BewerbsDatum'), bezahlt: col(r,'Bezahldatum')};
+    if(abm || (status && !/angemeldet/i.test(status)) || /abgemeldet|storniert/i.test(status)) ab.push(x); else out.push(x);
+  });
+  return {list: out, ab};
+}
+function guessProg(name){ name = norm(name); if(/voll/.test(name)) return 'voll'; if(/wende/.test(name)) return 'wende'; return 'halb'; }
+function importInto(m, parsed){
+  const ex = shootersOf(m.id); const byCid = {}, byName = {};
+  ex.forEach(s => { if(s.cid) byCid[s.cid] = s; byName[norm(s.nach+'|'+s.vor)] = s; });
+  let neu = 0, upd = 0; const seen = new Set();
+  parsed.list.forEach(x => {
+    let s = (x.cid && byCid[x.cid]) || byName[norm(x.nach+'|'+x.vor)];
+    if(s){
+      seen.add(s.id);
+      const c = Object.assign({}, s); let ch = false;
+      ['cid','email','verein','klCS','squad','sqDatum','sqStart','sqEnde'].forEach(k => { if(x[k] && c[k] !== x[k]){ c[k] = x[k]; ch = true; } });
+      if(c.ak){ delete c.ak; ch = true; }
+      if(ch){ put(c); upd++; }
+    } else {
+      const ns = put(Object.assign({id: uid('s_'), t:'shooter', mid: m.id, halle:'', stand:'', klMan:false, kl:''}, x));
+      seen.add(ns.id); neu++;
+    }
+  });
+  const weg = ex.filter(s => s.cid && !seen.has(s.id));
+  return {neu, upd, weg, ab: parsed.ab};
+}
+function showImportResult(m, r){
+  openModal(`<div class="modal"><div class="box"><h2>Import aus Compsign</h2>
+  <div class="kpi"><div><b>${r.neu}</b>neu</div><div><b>${r.upd}</b>aktualisiert</div><div><b>${r.ab.length}</b>abgemeldet (übersprungen)</div><div><b>${r.weg.length}</b>nicht mehr in der Datei</div></div>
+  ${r.weg.length ? `<p>Diese Schützen sind nicht mehr in der Compsign-Liste:</p><ul>${r.weg.map(s=>`<li>${esc(s.nach)} ${esc(s.vor)} ${evalShooter(s,m).best?'<span class="badge warn">hat Ergebnisse</span>':''}</li>`).join('')}</ul>
+   <button class="btn red sm" data-act="delWeg" data-ids="${r.weg.map(s=>s.id).join(',')}">Diese entfernen</button>` : ''}
+  <p class="mut">Klassen wurden aus der Compsign-Klasse übernommen. Bitte in „Teilnehmer &amp; Einteilung“ prüfen und bei Bedarf ausbessern.</p>
+  <div class="row"><span class="grow"></span><button class="btn" data-act="closeModal">OK</button></div></div></div>`);
+}
+
+/* ---------------- Ansicht: Teilnehmer & Einteilung ---------------- */
+let tnFilter = '';
+function vTeilnehmer(m){
+  const sh = shootersOf(m.id); const sqs = squadsOf(m.id); const s0 = settings();
+  const klCount = {}; sh.filter(s=>!s.ak).forEach(s => { const k = klOf(s,m); klCount[k] = (klCount[k]||0)+1; });
+  const f = norm(tnFilter);
+  const vereine = [...new Set(sh.map(s=>s.verein).filter(Boolean))].sort(coll.compare);
+  const rows = sqs.map(q => {
+    const list = q.list.filter(s => !f || norm(s.nach+' '+s.vor+' '+s.verein).includes(f))
+      .sort((a,b)=> (a.halle||'9').localeCompare(b.halle||'9') || ((+a.stand||99)-(+b.stand||99)) || coll.compare(a.nach+a.vor,b.nach+b.vor));
+    if(!list.length) return '';
+    const c3 = q.list.filter(s=>s.halle==='3').length, c4 = q.list.filter(s=>s.halle==='4').length, c0 = q.list.length-c3-c4;
+    return `<tr class="grp"><td colspan="9">${esc(q.label)} · ${q.list.length} Schützen ·
+      Halle 3: <span class="cnt ${c3>6?'over':''}">${c3}/6</span> · Halle 4: <span class="cnt ${c4>6?'over':''}">${c4}/6</span>${c0?` · <span class="badge warn">${c0} ohne Halle</span>`:''}
+      <button class="btn sm sec" style="float:right" data-act="autoHalle" data-key="${esc(q.key)}">freie Plätze automatisch verteilen</button></td></tr>` +
+      list.map(s => { const kl = klOf(s,m), ev = evalShooter(s,m); const auto = autoKl(s,m);
+        return `<tr ${s.ak?'style="opacity:.45"':''}>
+        <td><span class="link" data-act="openShooter" data-id="${s.id}">${esc(s.nach)} ${esc(s.vor)}</span>${s.ak?' <span class="badge warn">außer Konkurrenz</span>':''}</td>
+        <td>${esc(clubShort(s.verein))}</td>
+        <td><select data-act="setKl" data-id="${s.id}">${KL.map(k=>`<option ${k===kl?'selected':''}>${k}</option>`).join('')}</select>
+          ${s.klMan && s.kl !== auto ? `<span class="badge man" title="automatisch wäre ${auto}">manuell</span> <span class="link" data-act="klAuto" data-id="${s.id}" title="auf automatisch zurücksetzen">↺</span>` : `<span class="badge">auto</span>`}</td>
+        <td class="mut">${esc(s.klCS||'')}${s.jg?' · Jg. '+esc(s.jg):''}</td>
+        <td><select data-act="setHalle" data-id="${s.id}"><option value="">–</option><option ${s.halle==='3'?'selected':''}>3</option><option ${s.halle==='4'?'selected':''}>4</option></select></td>
+        <td><select data-act="setStand" data-id="${s.id}"><option value="">–</option>${[1,2,3,4,5,6].map(n=>`<option ${String(s.stand)===String(n)?'selected':''}>${n}</option>`).join('')}</select></td>
+        <td><select data-act="setSquad" data-id="${s.id}" style="max-width:190px">${sqs.map(o=>`<option value="${esc(o.key)}" ${o.key===q.key?'selected':''}>${esc(o.label)}</option>`).join('')}</select></td>
+        <td class="n"><b>${ev.best?ev.tot:''}</b></td></tr>`; }).join('');
+  }).join('');
+  return `<div class="card"><div class="row"><h2 class="grow">Teilnehmer &amp; Halleneinteilung</h2>
+    <label class="btn sec" style="display:inline-flex;align-items:center">Compsign-Datei laden / aktualisieren<input type="file" accept=".xlsx,.xls,.csv" data-act="importCur" style="display:none"></label>
+    <button class="btn sec" data-act="addShooter">+ Schütze</button></div>
+  <div class="kpi" style="margin:6px 0 10px"><div><b>${sh.filter(s=>!s.ak).length}</b>Teilnehmer</div>${KL.map(k=>`<div><b>${klCount[k]||0}</b>${k}</div>`).join('')}<div><b>${sh.filter(s=>!s.halle).length}</b>ohne Halle</div></div>
+  <div class="row" style="margin-bottom:8px"><input placeholder="Suchen (Name, Verein)…" value="${esc(tnFilter)}" data-act="tnFilter" class="grow"></div>
+  ${sh.length ? `<div class="scroll"><table class="t"><tr><th>Name</th><th>Verein</th><th>Klasse</th><th>Compsign</th><th>Halle</th><th>Stand</th><th>Squad / Startzeit</th><th class="n">Ergebnis</th></tr>${rows}</table></div>`
+   : `<div class="empty">Noch keine Teilnehmer. Compsign-Datei laden oder Schützen von Hand anlegen.</div>`}
+  </div>
+  ${vereine.length ? `<div class="card"><h3>Vereinskürzel für Listen und Urkunden</h3><div class="row">${vereine.map(v=>`<label class="f">${esc(v)}<input data-act="setVerein" data-v="${esc(v)}" value="${esc(s0.vereine[v]!=null?s0.vereine[v]:'')}" placeholder="${esc(v)}" style="width:150px"></label>`).join('')}</div>
+  <p class="mut">Leer lassen = voller Vereinsname. Vereine, die zu „${esc(s0.heim)}“ passen, zählen in der Jahreswertung als Heimverein.</p></div>` : ''}`;
+}
+function shooterForm(s, m){
+  const sqs = squadsOf(m.id);
+  return `<div class="row"><label class="f grow">Nachname<input id="sNach" value="${esc(s.nach)}"></label><label class="f grow">Vorname<input id="sVor" value="${esc(s.vor)}"></label><label class="f grow">Verein<input id="sVer" value="${esc(s.verein)}"></label></div>
+  <div class="row" style="margin-top:6px"><label class="f">Jahrgang<input id="sJg" type="number" value="${esc(s.jg)}" style="width:100px"></label>
+  <label class="f">Geschlecht<select id="sGs"><option value="">–</option><option value="m" ${s.gs==='m'?'selected':''}>männlich</option><option value="w" ${s.gs==='w'?'selected':''}>weiblich</option></select></label>
+  <label class="f">Klasse<select id="sKl"><option value="">automatisch (${autoKl(s,m)})</option>${KL.map(k=>`<option ${s.klMan&&s.kl===k?'selected':''}>${k}</option>`).join('')}</select></label>
+  <label class="f">Halle<select id="sHa"><option value="">–</option><option ${s.halle==='3'?'selected':''}>3</option><option ${s.halle==='4'?'selected':''}>4</option></select></label>
+  <label class="f">Stand<select id="sSt"><option value="">–</option>${[1,2,3,4,5,6].map(n=>`<option ${String(s.stand)===String(n)?'selected':''}>${n}</option>`).join('')}</select></label>
+  ${sqs.length?`<label class="f">Squad<select id="sSq">${sqs.map(o=>`<option value="${esc(o.key)}" ${o.key===sqKey(s)?'selected':''}>${esc(o.label)}</option>`).join('')}</select></label>`:''}
+  <label class="chk" style="margin-top:14px"><input type="checkbox" id="sAk" ${s.ak?'checked':''}> außer Konkurrenz</label></div>
+  ${!sqs.length || !s.id ? `<div class="row" style="margin-top:6px"><label class="f">Squad-Datum<input id="sSqD" value="${esc(s.sqDatum)}" placeholder="24.10.2026"></label><label class="f">Start<input id="sSqS" value="${esc(s.sqStart)}" placeholder="09:00"></label><label class="f">Ende<input id="sSqE" value="${esc(s.sqEnde)}" placeholder="10:20"></label></div>`:''}`;
+}
+function readShooterForm(s, m){
+  const c = Object.assign({}, s);
+  c.nach = $('#sNach').value.trim(); c.vor = $('#sVor').value.trim(); c.verein = $('#sVer').value.trim();
+  c.jg = $('#sJg').value.trim(); c.gs = $('#sGs').value; const k = $('#sKl').value; c.klMan = !!k; c.kl = k;
+  c.halle = $('#sHa').value; c.stand = $('#sSt').value; c.ak = $('#sAk').checked;
+  if($('#sSq')){ const q = squadsOf(m.id).find(o=>o.key===$('#sSq').value); if(q && q.key !== sqKey(s)){ const r=q.list[0]; Object.assign(c,{squad:r.squad,sqDatum:r.sqDatum,sqStart:r.sqStart,sqEnde:r.sqEnde}); } }
+  if($('#sSqD')){ c.sqDatum = $('#sSqD').value.trim(); c.sqStart = $('#sSqS').value.trim(); c.sqEnde = $('#sSqE').value.trim(); if(!c.squad) c.squad = c.sqStart && c.sqEnde ? c.sqStart+'h-'+c.sqEnde+'h' : ''; }
+  return c;
+}
+
+/* ---------------- Eingabetabelle ---------------- */
+function entryTable(s, m, compact){
+  const P = PROG[m.prog]; const ev = evalShooter(s, m);
+  const shown = Math.min(m.maxDg||3, Math.max(1, ev.dgs.length ? Math.max(...ev.dgs.map(d=>d.dg)) : 1) + (MORE[s.id]||0));
+  let h = `<table class="ent"><tr><th></th>${Array.from({length:P.n},(_,i)=>`<th>${i+1}</th>`).join('')}<th>Σ</th><th>DG</th></tr>`;
+  for(let dg=1; dg<=shown; dg++){
+    const r = resultOf(s.id, dg) || {}; const e = ev.dgs.find(x=>x.dg===dg);
+    const isBest = ev.best && e && ev.best.dg === dg && ev.dgs.length > 1;
+    ['p','d'].forEach((kind,ki) => {
+      const arr = r[kind] || [];
+      h += `<tr class="${isBest?'best':''}"><td class="lb">${ki===0?dg+'. ':''}${kind==='p'?P.pT:P.dT}</td>` +
+        Array.from({length:P.n},(_,i)=>{ const v = arr[i]; return `<td><input inputmode="numeric" pattern="[0-9]*" maxlength="2" data-sid="${s.id}" data-dg="${dg}" data-k="${kind}" data-i="${i}" value="${v==null?'':v}" class="${v!=null&&v!==''&&(+v>50||+v<0)?'bad':''}"></td>`; }).join('') +
+        `<td class="sum" data-sum="${s.id}_${dg}_${kind}">${filled(arr)?sum(arr):''}</td>` +
+        (ki===0 ? `<td class="dgt" rowspan="2" data-dgt="${s.id}_${dg}">${e?e.tot:''}</td>` : '') + `</tr>`;
+    });
+    if(dg < shown) h += `<tr class="sep"><td colspan="${P.n+3}"></td></tr>`;
+  }
+  h += `</table>`;
+  if(shown < (m.maxDg||3)) h += `<button class="btn sm sec" style="margin-top:4px" data-act="moreDg" data-id="${s.id}">+ ${shown+1}. Durchgang (Nachkauf)</button>`;
+  return h;
+}
+function onScoreInput(inp){
+  const sid = inp.dataset.sid, dg = +inp.dataset.dg, k = inp.dataset.k, i = +inp.dataset.i;
+  const s = get(sid); const m = get(s.mid); const P = PROG[m.prog];
+  let v = inp.value.replace(/[^0-9]/g,''); if(v !== inp.value) inp.value = v;
+  const id = 'r_'+sid+'_'+dg;
+  const r = Object.assign({id, t:'result', sid, mid:m.id, dg, p:Array(P.n).fill(null), d:Array(P.n).fill(null)}, get(id)||{});
+  r.p = (r.p||[]).slice(); r.d = (r.d||[]).slice();
+  r[k][i] = v === '' ? null : +v;
+  inp.classList.toggle('bad', v !== '' && +v > 50);
+  put(r);
+  const arr = r[k]; const sc = document.querySelector(`[data-sum="${sid}_${dg}_${k}"]`); if(sc) sc.textContent = filled(arr) ? sum(arr) : '';
+  const dt = document.querySelector(`[data-dgt="${sid}_${dg}"]`); if(dt) dt.textContent = (filled(r.p)||filled(r.d)) ? sum(r.p)+sum(r.d) : '';
+  const ev = evalShooter(s, m); document.querySelectorAll(`[data-tot="${sid}"]`).forEach(e => e.textContent = ev.best ? ev.tot : '–');
+  if(v.length === 2 || (v === '0' && false)){ focusNext(inp); }
+}
+function focusNext(inp){
+  const ins = [...document.querySelectorAll(`input[data-sid="${inp.dataset.sid}"]`)]; const i = ins.indexOf(inp);
+  if(i >= 0 && i < ins.length-1){ ins[i+1].focus(); ins[i+1].select && ins[i+1].select(); }
+}
+
+/* ---------------- Ansicht: Halle ---------------- */
+let hSel = {sq:'', h:'3'};
+function vHalle(m){
+  const sqs = squadsOf(m.id);
+  if(!sqs.length) return `<div class="card empty">Noch keine Teilnehmer.</div>`;
+  if(!sqs.find(q=>q.key===hSel.sq)){ const n = sqs.find(q => q.list.some(s => !evalShooter(s,m).best)) || sqs[0]; hSel.sq = n.key; }
+  const q = sqs.find(x=>x.key===hSel.sq);
+  const list = q.list.filter(s => hSel.h === '-' ? !s.halle : s.halle === hSel.h).sort((a,b)=>((+a.stand||99)-(+b.stand||99)) || coll.compare(a.nach,b.nach));
+  const ohne = q.list.filter(s=>!s.halle).length;
+  return `<div class="card"><div class="row">
+    <label class="f">Squad / Startzeit<select data-act="hSq">${sqs.map(o=>{ const done = o.list.filter(s=>evalShooter(s,m).best).length; return `<option value="${esc(o.key)}" ${o.key===hSel.sq?'selected':''}>${esc(o.label)} (${done}/${o.list.length})</option>`; }).join('')}</select></label>
+    <label class="f">Halle<select data-act="hH"><option value="3" ${hSel.h==='3'?'selected':''}>Halle 3</option><option value="4" ${hSel.h==='4'?'selected':''}>Halle 4</option><option value="-" ${hSel.h==='-'?'selected':''}>ohne Halle (${ohne})</option></select></label>
+    <span class="grow"></span>
+    <button class="btn sec" data-act="printHalle">Hallenblatt drucken</button>
+    <button class="btn sec" data-act="go" data-v="teilnehmer">Einteilung ändern</button></div>
+    ${list.length>6?`<p class="badge warn" style="margin-top:8px">Achtung: ${list.length} Schützen in dieser Halle – maximal 6 Stände.</p>`:''}
+    ${ohne && hSel.h!=='-' ?`<p class="mut">${ohne} Schütze(n) dieses Squads sind noch keiner Halle zugeteilt.</p>`:''}
+  </div>
+  ${list.length ? `<div class="grid6">${list.map(s=>shooterCard(s,m)).join('')}</div>` : `<div class="card empty">In dieser Halle ist für diesen Squad niemand eingeteilt.</div>`}`;
+}
+function shooterCard(s, m){
+  const ev = evalShooter(s,m);
+  return `<div class="sc"><div class="hd"><span class="st">${s.stand?'Stand '+esc(s.stand):'Stand –'}</span><span class="nm" data-act="openShooter" data-id="${s.id}">${esc(s.nach)} ${esc(s.vor)}</span>
+    <span class="badge">${klOf(s,m)}</span><span class="mut">${esc(clubShort(s.verein))}</span><span class="tot" data-tot="${s.id}">${ev.best?ev.tot:'–'}</span></div>
+    ${entryTable(s,m,true)}</div>`;
+}
+function openShooter(id){
+  const s = get(id); const m = get(s.mid); const ev = evalShooter(s,m);
+  const rk = ranking(m, klOf(s,m)).find(e=>e.s.id===id);
+  openModal(`<div class="modal"><div class="box" data-shooter="${id}">
+   <div class="row"><h2 class="grow">${esc(s.nach)} ${esc(s.vor)} <span class="badge">${klOf(s,m)}</span></h2><div style="font-size:26px;font-weight:800;color:var(--navy)" data-tot="${id}">${ev.best?ev.tot:'–'}</div></div>
+   <p class="mut">${esc(s.verein)} · ${esc(sqLabel(s))}${s.halle?' · Halle '+esc(s.halle):''}${s.stand?' · Stand '+esc(s.stand):''}${rk?` · derzeit ${rk.rank}. Rang in ${klOf(s,m)}`:''}${s.email?' · '+esc(s.email):''}</p>
+   <div class="card">${entryTable(s,m)}</div>
+   <h3>Stammdaten</h3>${shooterForm(s,m)}
+   <div class="row" style="margin-top:12px"><button class="btn red" data-act="delShooter" data-id="${id}">Schütze löschen</button><span class="grow"></span>
+   <button class="btn sec" data-act="closeModal">Schließen</button><button class="btn" data-act="saveShooter" data-id="${id}">Stammdaten speichern</button></div></div></div>`);
+}
+
+/* ---------------- Ansicht: Ergebnisse ---------------- */
+let erTab = 'G';
+function vErgebnisse(m){
+  const P = PROG[m.prog]; const dg = m.maxDg||3; const ties = tiedTotals(m);
+  const avail = KL.filter(k => ranking(m,k).length);
+  const list = erTab === 'G' ? ranking(m) : ranking(m, erTab);
+  const missing = shootersOf(m.id).filter(s => !s.ak && !evalShooter(s,m).best).length;
+  return `<div class="card"><div class="row"><h2 class="grow">Ergebnisse – ${P.name}</h2>
+    <button class="btn" data-act="printErg">Ergebnislisten drucken…</button></div>
+  <div class="row" style="margin:6px 0 10px">${['G',...KL].map(k=>`<button class="btn sm ${erTab===k?'':'sec'}" data-act="erTab" data-k="${k}" ${k!=='G'&&!avail.includes(k)?'disabled':''}>${k==='G'?'Gesamt':k} (${(k==='G'?ranking(m):ranking(m,k)).length})</button>`).join('')}</div>
+  ${missing?`<p class="mut">${missing} Teilnehmer ohne Ergebnis werden nicht gereiht.</p>`:''}
+  <div class="scroll"><table class="t"><tr><th class="c">Rang</th><th>Name</th><th>Vorname</th><th>Verein</th><th class="c">Klasse</th>${Array.from({length:dg},()=>`<th class="n">${P.pT}</th><th class="n">${P.dT}</th>`).join('')}<th>Max</th></tr>
+  ${list.map(e => `<tr><td class="c"><b>${e.rank}</b></td><td><span class="link" data-act="openShooter" data-id="${e.s.id}">${esc(e.s.nach)}</span></td><td>${esc(e.s.vor)}</td><td>${esc(clubShort(e.s.verein))}</td><td class="c">${e.kl}</td>
+    ${Array.from({length:dg},(_,i)=>{ const d = e.dgs.find(x=>x.dg===i+1); return `<td class="n">${d?d.p:0}</td><td class="n">${d?d.d:0}</td>`; }).join('')}
+    <td><b>${e.tot}</b> ${ties[e.tot]>1?`<small class="mut">${e.best.ds.join(' ')}</small>`:''}</td></tr>`).join('')}
+  </table></div>
+  <p class="mut">Gleichstand: Es entscheidet der beste Durchgang, dann die ${P.dT}-Serien dieses Durchgangs in Reihenfolge (1., 2., 3. …), dann der nächstbeste Durchgang. Die kleinen Zahlen zeigen die ${P.dT}-Serien bei Ringgleichheit.</p></div>`;
+}
+
+/* ---------------- Ansicht: Urkunden ---------------- */
+let ukN = 6, ukSel = null; const MORE = {};
+function vUrkunden(m){
+  const s0 = settings();
+  if(!ukSel || ukSel._m !== m.id){ ukSel = {_m:m.id, kl:{}, x:{}}; KL.forEach(k=>ukSel.kl[k]=true); }
+  const blocks = KL.map(k => { const r = ranking(m,k).slice(0,6); if(!r.length) return '';
+    return `<div class="card"><div class="row"><label class="chk grow"><input type="checkbox" data-act="ukKl" data-k="${k}" ${ukSel.kl[k]?'checked':''}><h3 style="margin:0">${KL_NAME[k]}</h3></label><span class="mut">Urkundentext: „…Bewerb der ${esc(s0.urk[k])}“</span></div>
+    <table class="t">${r.map(e=>{ const on = ukSel.x[e.s.id] != null ? ukSel.x[e.s.id] : e.rank <= ukN; return `<tr><td style="width:40px"><input type="checkbox" data-act="ukX" data-id="${e.s.id}" ${on?'checked':''} style="width:20px;height:20px"></td><td class="c" style="width:50px"><b>${e.rank}.</b></td><td>${esc(e.s.nach)} ${esc(e.s.vor)}</td><td>${esc(clubShort(e.s.verein))}</td><td class="n"><b>${e.tot}</b> Ringe</td></tr>`; }).join('')}</table></div>`; }).join('');
+  return `<div class="card"><div class="row"><h2 class="grow">Urkunden</h2>
+    <label class="f">Plätze je Klasse<select data-act="ukN">${[1,2,3,4,5,6].map(n=>`<option ${n===ukN?'selected':''}>${n}</option>`).join('')}</select></label>
+    <button class="btn" data-act="printUrk">Ausgewählte Urkunden drucken</button></div>
+    <p class="mut">Gedruckt wird je Klasse höchstens Platz 1–6. Einzelne Schützen lassen sich ab- oder dazuhaken. Die Texte je Klasse stehen unter „Abgleich &amp; Einstellungen“.</p></div>${blocks || '<div class="card empty">Noch keine Ergebnisse.</div>'}`;
+}
+
+/* ---------------- Ansicht: Teilnehmerlisten ---------------- */
+function vListen(m){
+  const sh = shootersOf(m.id);
+  const alpha = sh.slice().sort((a,b)=>coll.compare(a.nach,b.nach)||coll.compare(a.vor,b.vor));
+  return `<div class="card"><div class="row"><h2 class="grow">Teilnehmerlisten</h2>
+    <button class="btn" data-act="printTL" data-k="alpha">Liste nach Alphabet drucken</button>
+    <button class="btn" data-act="printTL" data-k="zeit">Liste nach Startzeit drucken</button></div>
+    <p class="mut">Die Listen nehmen die aktuelle Klassen- und Halleneinteilung. Zum Speichern als PDF im Druckdialog „Als PDF speichern“ wählen.</p></div>
+  <div class="card"><h3>Nach Alphabet (${alpha.length})</h3><div class="scroll"><table class="t"><tr><th>Nr.</th><th>Name</th><th>Vorname</th><th>Verein</th><th>Klasse</th><th>Startzeit</th><th>Halle</th><th>Stand</th></tr>
+  ${alpha.map((s,i)=>`<tr><td>${i+1}</td><td>${esc(s.nach)}</td><td>${esc(s.vor)}</td><td>${esc(clubShort(s.verein))}</td><td>${klOf(s,m)}</td><td>${esc(sqLabel(s))}</td><td>${esc(s.halle)}</td><td>${esc(s.stand)}</td></tr>`).join('')}</table></div></div>`;
+}
+
+/* ---------------- Ansicht: Jahreswertung ---------------- */
+let jw = {year:'', prog:'', n:3, home:true};
+function personKey(s){ return norm(s.nach)+'|'+norm(s.vor); }
+function jwData(){
+  const years = [...new Set(matches().map(m=>yearOf(m.datum)).filter(Boolean))].sort().reverse();
+  if(!jw.year || !years.includes(jw.year)) jw.year = years[0] || String(new Date().getFullYear());
+  const ms0 = matches().filter(m => yearOf(m.datum) === jw.year && m.jw !== false);
+  if(!jw.prog){ const c={}; ms0.forEach(m=>c[m.prog]=(c[m.prog]||0)+1); jw.prog = Object.keys(c).sort((a,b)=>c[b]-c[a])[0] || 'halb'; }
+  const ms = ms0.filter(m => jw.prog === 'alle' || m.prog === jw.prog).sort((a,b)=>a.datum.localeCompare(b.datum));
+  const selId = 'y_'+jw.year+'_'+jw.prog; const sel = get(selId) || {id:selId, t:'yearsel', sel:{}, kl:{}, n:null};
+  const n = sel.n || jw.n;
+  const people = {};
+  ms.forEach(m => shootersOf(m.id).forEach(s => {
+    if(s.ak) return; if(jw.home && !isHome(s.verein)) return;
+    const ev = evalShooter(s,m); const k = personKey(s);
+    const p = people[k] = people[k] || {k, nach:s.nach, vor:s.vor, verein:s.verein, res:{}, klLast:'', dLast:''};
+    if(m.datum >= p.dLast){ p.klLast = klOf(s,m); p.dLast = m.datum; p.nach = s.nach; p.vor = s.vor; }
+    if(ev.best) p.res[m.id] = ev.tot;
+  }));
+  Object.values(people).forEach(p => {
+    p.kl = sel.kl[p.k] || p.klLast;
+    const ids = Object.keys(p.res);
+    p.sel = sel.sel[p.k] ? sel.sel[p.k].filter(id => ids.includes(id)) : ids.sort((a,b)=>p.res[b]-p.res[a]).slice(0,n);
+    p.man = !!sel.sel[p.k];
+    p.sum = p.sel.reduce((x,id)=>x+p.res[id],0); p.cnt = ids.length;
+    p.sorted = p.sel.map(id=>p.res[id]).sort((a,b)=>b-a);
+  });
+  return {years, ms, people:Object.values(people), sel, n};
+}
+function jwRank(people, kl){
+  const l = people.filter(p => p.kl === kl && p.sel.length).sort((a,b)=> b.sum-a.sum || b.sel.length-a.sel.length || cmpArr(a.sorted,b.sorted) || coll.compare(a.nach,b.nach));
+  l.forEach((p,i)=>p.rank=i+1); return l;
+}
+function cmpArr(a,b){ for(let i=0;i<Math.max(a.length,b.length);i++){ if((b[i]||0)!==(a[i]||0)) return (b[i]||0)-(a[i]||0); } return 0; }
+function vJahr(){
+  const d = jwData();
+  const head = `<tr><th class="c">Rang</th><th>Name</th><th>Vorname</th><th>Klasse</th>${d.ms.map(m=>`<th class="c" title="${esc(m.name)}">${deDate(m.datum).slice(0,6)}<br><span class="mut">${PROG[m.prog].name.slice(0,5)}.</span></th>`).join('')}<th class="c">Anz.</th><th class="n">Summe</th></tr>`;
+  const blocks = KL.map(kl => { const l = jwRank(d.people, kl); const noSel = d.people.filter(p=>p.kl===kl && !p.sel.length);
+    if(!l.length && !noSel.length) return '';
+    return `<div class="card"><h3>${KL_NAME[kl]}</h3><div class="scroll"><table class="t">${head}
+    ${l.concat(noSel).map(p=>`<tr><td class="c"><b>${p.rank&&p.sel.length?p.rank:''}</b></td><td>${esc(p.nach)}</td><td>${esc(p.vor)}</td>
+      <td><select data-act="jwKl" data-k="${esc(p.k)}">${KL.map(k=>`<option ${k===p.kl?'selected':''}>${k}</option>`).join('')}</select></td>
+      ${d.ms.map(m=>{ const v = p.res[m.id]; return v==null?`<td class="yc none">–</td>`:`<td class="yc ${p.sel.includes(m.id)?'sel':''}" data-act="jwT" data-k="${esc(p.k)}" data-m="${m.id}">${v}</td>`; }).join('')}
+      <td class="c">${p.sel.length}/${p.cnt}${p.man?` <span class="link" data-act="jwReset" data-k="${esc(p.k)}" title="wieder automatisch die besten ${d.n}">↺</span>`:''}</td><td class="n"><b>${p.sum}</b></td></tr>`).join('')}
+    </table></div></div>`; }).join('');
+  return `<div class="card"><div class="row"><h2 class="grow">Jahreswertung</h2>
+   <label class="f">Jahr<select data-act="jwYear">${(d.years.length?d.years:[jw.year]).map(y=>`<option ${y===jw.year?'selected':''}>${y}</option>`).join('')}</select></label>
+   <label class="f">Bewerb<select data-act="jwProg">${Object.entries(PROG).map(([k,p])=>`<option value="${k}" ${jw.prog===k?'selected':''}>${p.name}</option>`).join('')}<option value="alle" ${jw.prog==='alle'?'selected':''}>alle zusammen</option></select></label>
+   <label class="f">Beste Ergebnisse<select data-act="jwN">${[1,2,3,4,5,6,7,8,9,10].map(n=>`<option ${n===d.n?'selected':''}>${n}</option>`).join('')}</select></label>
+   <label class="chk" style="margin-top:14px"><input type="checkbox" data-act="jwHome" ${jw.home?'checked':''}> nur SSV Kellerberg</label>
+   <button class="btn" data-act="printJw">Jahreswertung drucken</button></div>
+   <p class="mut">${d.ms.length} Bewerb(e) in ${jw.year}. Grün = zählt. Ein Tipp auf ein Ergebnis nimmt es dazu oder heraus; ↺ setzt wieder auf die besten ${d.n}. Die Klasse ist die aus dem letzten Bewerb und lässt sich hier ändern.</p></div>
+   ${blocks || '<div class="card empty">Für diese Auswahl gibt es noch keine Ergebnisse.</div>'}`;
+}
+function jwSave(fn){ const d = jwData(); const s = JSON.parse(JSON.stringify(d.sel)); fn(s, d); put(s); render(); }
+
+/* ---------------- Ansicht: Abgleich & Einstellungen ---------------- */
+function vAbgleich(){
+  const s0 = settings(); const nDirty = Object.keys(DB.dirty).length;
+  const ips = stationInfo && stationInfo.urls ? stationInfo.urls : [];
+  return `<div class="card"><h2>Abgleich zwischen Geräten</h2>
+  <div class="row"><label class="f grow">Adresse des SGKP-PCs (Station)<input id="stUrl" value="${esc(LOCAL.station)}" placeholder="http://192.168.0.10:8160"></label>
+   <label class="f">Name dieses Geräts<input id="devName" value="${esc(LOCAL.devName)}" placeholder="z. B. Tablet Halle 3"></label>
+   <button class="btn" data-act="saveStation" style="margin-top:14px">Übernehmen</button><button class="btn sec" data-act="syncNow" style="margin-top:14px">Jetzt abgleichen</button></div>
+  <div class="kpi" style="margin-top:10px"><div><b><span class="dot ${syncState==='on'?'on':syncState==='err'?'err':''}"></span> ${({on:'verbunden',err:'nicht erreichbar',busy:'gleicht ab',off:'nur lokal'})[syncState]}</b>Status</div>
+   <div><b>${nDirty}</b>noch nicht übertragen</div><div><b>${lastSyncOk?new Date(lastSyncOk).toLocaleTimeString('de-AT'):'–'}</b>letzter Abgleich</div></div>
+  ${stationInfo ? `<div class="row" style="margin-top:12px;align-items:flex-start"><div id="qr" style="width:170px"></div><div class="grow">
+     <p><b>Weitere Geräte verbinden:</b> ins selbe WLAN, dann diese Adresse im Browser öffnen (oder QR-Code scannen):</p>
+     ${ips.map(u=>`<div style="font-size:20px;font-weight:700">${esc(u)}</div>`).join('')}
+     ${stationInfo.devices?`<p class="mut" style="margin-top:8px">Zuletzt gesehen: ${stationInfo.devices.map(d=>esc(d.name||d.dev)+' ('+new Date(d.t).toLocaleTimeString('de-AT')+')').join(', ')}</p>`:''}</div></div>`
+   : `<p class="mut" style="margin-top:10px">${window.Android?'<b>Android-App:</b> Adresse der Station (steht im schwarzen Fenster am PC, z. B. http://192.168.1.20:8160) oben eintragen und „Übernehmen“. ':''}Auf dem Windows-PC <b>SGKP.exe</b> starten. Sie zeigt ihre Adresse an. Tablets und Handys öffnen diese Adresse im Browser – dann gleichen sich alle Geräte alle paar Sekunden automatisch ab. Ohne Station arbeitet jedes Gerät für sich; Datensicherung geht dann über Export/Import.</p>`}
+  </div>
+  <div class="card"><h2>Datensicherung</h2><div class="row">
+   <button class="btn sec" data-act="export">Alle Daten exportieren (.json)</button>
+   <label class="btn sec" style="display:inline-flex;align-items:center">Daten importieren / zusammenführen<input type="file" accept=".json" data-act="importJson" style="display:none"></label></div>
+   <p class="mut">Beim Import gewinnt bei jedem Eintrag der neuere Stand – es wird nichts blind überschrieben.</p></div>
+  <div class="card"><h2>Urkundentexte je Klasse</h2><p class="mut">Erscheint als „… Bewerb der <i>Text</i>“.</p>
+   <div class="row">${KL.map(k=>`<label class="f">${k}<input data-act="setUrk" data-k="${k}" value="${esc(s0.urk[k])}" style="width:190px"></label>`).join('')}</div>
+   <label class="f" style="margin-top:8px">Heimverein für die Jahreswertung (Suchmuster, | = oder)<input data-act="setHeim" value="${esc(s0.heim)}"></label></div>
+  <p class="mut">SGKP ${VERSION} · Geräte-ID ${esc(LOCAL.dev)}</p>`;
+}
+function drawQR(){
+  const el = $('#qr'); if(!el || !stationInfo || !stationInfo.urls || !stationInfo.urls[0] || typeof qrcode === 'undefined') return;
+  try{ const q = qrcode(0,'M'); q.addData(stationInfo.urls[0]); q.make(); el.innerHTML = q.createSvgTag({cellSize:5, margin:2}); }catch(e){}
+}
+
+/* ---------------- Modal ---------------- */
+function openModal(html){ closeModal(); const d = document.createElement('div'); d.id='modalHost'; d.innerHTML = html; document.body.appendChild(d); }
+function closeModal(){ const d = $('#modalHost'); if(d) d.remove(); if(pendingRender){ pendingRender=false; render(); } }
+
+/* ---------------- Drucken ---------------- */
+function doPrint(html){
+  $('#print').innerHTML = html;
+  const imgs = [...$('#print').querySelectorAll('img')];
+  Promise.all(imgs.map(i => i.complete ? 1 : new Promise(r => { i.onload = i.onerror = r; }))).then(() => setTimeout(()=>{ if(window.Android && Android.print) Android.print(); else window.print(); }, 250));
+}
+const pg = inner => `<div class="pg">${inner}</div>`;
+function deckblatt(m){
+  return pg(`<div class="db-head"><img src="${IMG.logo}"><div class="db-word">SSV - Kellerberg</div></div>
+   <div class="db-adr"><span>mail@ssv-kellerberg.at &nbsp;&nbsp;&nbsp; <b>ZVR-Zahl 554882883</b></span><span class="a">1230 Wien Halauskagasse 1/1</span></div>
+   <div class="db-t">${esc(m.kurz||'')}<br>Bewerb am<br>${deDate(m.datum)}</div>
+   <div class="db-k">${esc(m.kaliber||'')}</div><img class="db-img" src="${IMG.pist1}">`);
+}
+function funktionaere(m){
+  const kr = String(m.richter||'').split('\n').map(x=>x.trim()).filter(Boolean);
+  return pg(`<div class="fp"><div class="h">SSV-Kellerberg</div><div class="ad">1230 Wien Halauskagasse 1/1<br><a>www.ssv-kellerberg.at</a><br><a>mail@ssv-kellerberg.at</a><br>ZVR-Zahl 554882883</div>
+   <div class="t1">Faustfeuerwaffenbewerb<br>${esc(m.kurz||'')} Bewerb (${PROG[m.prog].name}) am</div>
+   <div class="dt">${longDate(m.datum)}</div>
+   <div class="lh">Wettkampfleiter:</div><div class="cols"><span>${esc(m.leiterF||'')}</span><span>${esc(m.leiterN||'')}</span></div>
+   <div class="lh" style="margin-top:6mm">Kampfrichter:</div><div class="cols">${kr.map(k=>`<span>${esc(k)}</span>`).join('')}</div>
+   <div class="lh" style="margin-top:12mm">EDV-Auswertung:</div><div style="font-size:12pt">${esc(m.edv||'')}</div>
+   <div class="sm">Irrtum vorbehalten.</div><img class="sig" src="${IMG.sig}" style="width:178mm"></div>`);
+}
+function ergListe(m, kl){
+  const P = PROG[m.prog]; const dg = m.maxDg||3; const ties = tiedTotals(m);
+  const list = kl === 'G' ? ranking(m) : ranking(m, kl);
+  const P1 = 40, PN = 46; const chunks = []; let i0 = 0;
+  while(i0 < list.length || !chunks.length){ const n = chunks.length ? PN : P1; chunks.push(list.slice(i0, i0+n)); i0 += n; if(i0 >= list.length) break; }
+  const pages = chunks.length; const lastCap = pages === 1 ? P1 : PN; const sigOwn = chunks[pages-1].length > lastCap - 7;
+  const total = pages + (sigOwn ? 1 : 0); let out = '';
+  const head = n => `${n===0?`<div class="el-band">SSVK Sportschützenverein Kellerberg<span class="z">ZVR: 554882883</span></div>
+    <div class="el-sub"><span>Faustfeuerwaffen - Großkaliberbewerb 25m</span><span class="r">${longDate(m.datum,true)}</span></div>
+    <div class="el-prog">${P.name} ${esc(m.kurz||'')}</div>`:''}`;
+  const th = `<tr><th style="text-align:center">Rang</th><th>Name</th><th>Vorname</th><th>Verein</th><th class="c">Klasse</th>${Array.from({length:dg},()=>`<th class="n">${P.pT}</th><th class="n">${P.dT}</th>`).join('')}<th style="padding-left:3mm">Max</th></tr>`;
+  const foot = n => `<div class="el-foot"><span>${longDate(m.datum,true)}</span><span class="r">Seite ${n+1} von ${total}</span></div>`;
+  for(let p=0; p<pages; p++){
+    const rows = chunks[p];
+    out += pg(`${head(p)}<table class="el">${th}${rows.map(e=>`<tr><td class="rk">${e.rank}</td><td style="max-width:32mm">${esc(e.s.nach)}</td><td style="max-width:26mm">${esc(e.s.vor)}</td><td style="max-width:24mm">${esc(clubShort(e.s.verein))}</td><td class="c">${e.kl}</td>
+      ${Array.from({length:dg},(_,i)=>{ const d=e.dgs.find(x=>x.dg===i+1); return `<td class="n">${d?d.p:0}</td><td class="n">${d?d.d:0}</td>`; }).join('')}
+      <td class="mx">${e.tot}${ties[e.tot]>1?`<small>${e.best.ds.join(' ')}</small>`:''}</td></tr>`).join('')}</table>
+      ${p===pages-1 && !sigOwn ? `<img class="sig" src="${IMG.sig}">` : ''}${foot(p)}`);
+  }
+  if(sigOwn) out += pg(`<img class="sig" src="${IMG.sig}">${foot(pages)}`);
+  return out;
+}
+function printErgDialog(m){
+  const avail = KL.filter(k=>ranking(m,k).length);
+  openModal(`<div class="modal"><div class="box"><h2>Ergebnislisten drucken</h2>
+   <div class="row">${['G',...avail].map(k=>`<label class="chk"><input type="checkbox" class="pe" value="${k}" checked> ${k==='G'?'Gesamtliste':KL_NAME[k]}</label>`).join('')}</div>
+   <label class="chk" style="margin-top:10px"><input type="checkbox" id="peDeck" checked> vor jeder Liste Deckblatt und Funktionärsseite (wie in den Vorlagen)</label>
+   <p class="mut">Tipp: Im Druckdialog „Als PDF speichern“ wählen, Ränder „Keine“, Kopf- und Fußzeilen aus.</p>
+   <div class="row"><span class="grow"></span><button class="btn sec" data-act="closeModal">Abbrechen</button><button class="btn" data-act="doPrintErg">Drucken</button></div></div></div>`);
+}
+function urkunde(m, e){
+  const s0 = settings();
+  return pg(`<div class="uk"><div class="hd"><img src="${IMG.logo}"><span class="u">URKUNDE</span><img src="${IMG.logo}"></div>
+    <div class="nm">${esc(e.s.nach)} ${esc(e.s.vor)}</div>
+    <div class="l1">belegte beim 25m ${PROG[m.prog].name} FFWGK<br>Bewerb der ${esc(s0.urk[e.kl]||e.kl)}</div>
+    <div class="l2">am ${deDate(m.datum)} des SSV-KELLERBERG den</div>
+    <div class="pic"><img src="${IMG.pist2}"><div class="ov"><div class="rk">${e.rank}. Rang</div><div class="rg">mit ${e.tot} Ringen</div></div></div>
+    <div class="sg"><img src="${IMG.sig}"></div></div>`);
+}
+function sqShort(s){ const v = /vorschie/i.test(s.squad||'') ? ' Vorschießen' : ''; return (s.sqDatum ? s.sqDatum.slice(0,6)+' ' : '') + (s.sqStart||'') + (s.sqEnde?'–'+s.sqEnde:'') + v; }
+function teilnehmerListe(m, kind){
+  const sh = shootersOf(m.id);
+  const head = (t) => `<div class="ll-h"><img src="${IMG.logo}"><div>${esc(m.name)}<div style="font-size:11pt;font-weight:400">${t}</div></div><div class="s">${longDate(m.datum,true)}<br>${PROG[m.prog].name}</div></div>`;
+  let pages = [], cur = [], lines = 0; const cap = 44;
+  if(kind === 'alpha'){
+    const l = sh.slice().sort((a,b)=>coll.compare(a.nach,b.nach)||coll.compare(a.vor,b.vor));
+    for(let i=0;i<l.length;i+=cap) pages.push(l.slice(i,i+cap));
+    if(!pages.length) pages.push([]);
+    return pages.map((rows,pi)=>pg(`${head('Teilnehmerliste nach Alphabet ('+sh.length+')')}<table class="ll"><tr><th>Nr.</th><th>Name</th><th>Vorname</th><th>Verein</th><th class="c">Klasse</th><th>Startzeit</th><th class="c">Halle</th><th class="c">Stand</th><th class="c">bez.</th></tr>
+     ${rows.map((s,i)=>`<tr><td>${pi*cap+i+1}</td><td><b>${esc(s.nach)}</b></td><td>${esc(s.vor)}</td><td>${esc(clubShort(s.verein))}</td><td class="c">${klOf(s,m)}</td><td>${esc(sqShort(s))}</td><td class="c">${esc(s.halle)}</td><td class="c">${esc(s.stand)}</td><td class="box"></td></tr>`).join('')}</table>
+     <div class="el-foot"><span>${esc(m.name)}</span><span class="r">Seite ${pi+1} von ${pages.length}</span></div>`)).join('');
+  }
+  squadsOf(m.id).forEach(q => {
+    const rows = q.list.slice().sort((a,b)=>(a.halle||'9').localeCompare(b.halle||'9')||((+a.stand||99)-(+b.stand||99))||coll.compare(a.nach,b.nach));
+    const need = rows.length + 2;
+    if(lines + need > cap && cur.length){ pages.push(cur); cur = []; lines = 0; }
+    cur.push({q, rows}); lines += need;
+  });
+  if(cur.length) pages.push(cur); if(!pages.length) pages.push([]);
+  return pages.map((gs,pi)=>pg(`${head('Teilnehmerliste nach Startzeit')}<table class="ll"><tr><th>Startzeit</th><th>Halle</th><th>Stand</th><th>Name</th><th>Vorname</th><th>Verein</th><th class="c">Klasse</th><th class="c">bez.</th></tr>
+    ${gs.map(g=>`<tr class="g"><td colspan="8">${esc(g.q.label)} – ${g.rows.length} Schützen</td></tr>`+g.rows.map(s=>`<tr><td>${esc(s.sqStart||'')}</td><td>${esc(s.halle)}</td><td>${esc(s.stand)}</td><td><b>${esc(s.nach)}</b></td><td>${esc(s.vor)}</td><td>${esc(clubShort(s.verein))}</td><td class="c">${klOf(s,m)}</td><td class="box"></td></tr>`).join('')).join('')}</table>
+    <div class="el-foot"><span>${esc(m.name)}</span><span class="r">Seite ${pi+1} von ${pages.length}</span></div>`)).join('');
+}
+function hallenblatt(m){
+  const q = squadsOf(m.id).find(x=>x.key===hSel.sq); if(!q) return '';
+  const P = PROG[m.prog]; const dgN = m.maxDg||3;
+  const list = q.list.filter(s => hSel.h === '-' ? !s.halle : s.halle === hSel.h).sort((a,b)=>((+a.stand||99)-(+b.stand||99)));
+  const card = s => { const ev = evalShooter(s,m); let t = `<table><tr><th></th>${Array.from({length:P.n},(_,i)=>`<th>${i+1}</th>`).join('')}<th>Σ</th><th>DG</th></tr>`;
+    for(let dg=1; dg<=dgN; dg++){ const r = resultOf(s.id,dg)||{}; const e = ev.dgs.find(x=>x.dg===dg);
+      ['p','d'].forEach((k,ki)=>{ const a = r[k]||[]; t += `<tr><td class="l">${ki===0?dg+'. ':''}${k==='p'?P.pT:P.dT}</td>${Array.from({length:P.n},(_,i)=>`<td>${a[i]==null?'':a[i]}</td>`).join('')}<td>${filled(a)?sum(a):''}</td>${ki===0?`<td rowspan="2"><b>${e?e.tot:''}</b></td>`:''}</tr>`; }); }
+    return `<div class="hb"><div class="h"><span>Stand ${esc(s.stand||'–')}</span><span>${esc(s.nach)} ${esc(s.vor)}</span><span>${klOf(s,m)}</span><span class="s">${ev.best?'Max '+ev.tot:''}</span></div><div style="font-size:8pt">${esc(s.verein)}</div>${t}</table></div>`; };
+  return pg(`<div class="ll-h"><img src="${IMG.logo}"><div>${esc(m.name)}<div style="font-size:11pt;font-weight:400">${hSel.h==='-'?'ohne Halle':'Halle '+hSel.h} · ${esc(q.label)}</div></div><div class="s">${longDate(m.datum,true)}<br>${P.name}</div></div>
+    <div class="hb-grid">${list.map(card).join('')}</div><div class="el-foot"><span>Standaufsicht: ______________________</span><span class="r">Unterschrift</span></div>`);
+}
+function jwPrint(){
+  const d = jwData(); let out = '';
+  KL.forEach(kl => { const l = jwRank(d.people, kl); if(!l.length) return;
+    out += pg(`<div class="el-band">SSVK Sportschützenverein Kellerberg<span class="z">ZVR: 554882883</span></div>
+      <div class="el-sub"><span>Jahreswertung ${jw.year} – ${jw.prog==='alle'?'alle Bewerbe':PROG[jw.prog].name}</span><span class="r">beste ${d.n} Ergebnisse</span></div>
+      <div class="el-prog">${KL_NAME[kl]}</div>
+      <table class="el"><tr><th style="text-align:center">Rang</th><th>Name</th><th>Vorname</th>${d.ms.map(m=>`<th class="n">${deDate(m.datum).slice(0,6)}</th>`).join('')}<th class="c">Anz.</th><th class="n">Summe</th></tr>
+      ${l.map(p=>`<tr><td class="rk">${p.rank}</td><td>${esc(p.nach)}</td><td>${esc(p.vor)}</td>${d.ms.map(m=>{ const v=p.res[m.id]; return `<td class="n" style="${p.sel.includes(m.id)?'font-weight:700':'color:#888'}">${v==null?'':v}</td>`; }).join('')}<td class="c">${p.sel.length}</td><td class="n" style="font-weight:700;font-size:10.5pt">${p.sum}</td></tr>`).join('')}</table>
+      <p style="font-size:8pt;margin-top:3mm">Fett = gewertetes Ergebnis.</p><img class="sig" src="${IMG.sig}">
+      <div class="el-foot"><span>Stand ${new Date().toLocaleDateString('de-AT')}</span><span class="r">${KL_NAME[kl]}</span></div>`);
+  });
+  return out;
+}
+
+/* ---------------- Ereignisse ---------------- */
+document.addEventListener('click', async ev => {
+  const el = ev.target.closest('[data-act],[data-view]'); if(!el) return;
+  if(el.dataset.view){ go(el.dataset.view); return; }
+  const a = el.dataset.act, m = curMatch();
+  switch(a){
+    case 'go': go(el.dataset.v); break;
+    case 'newMatch': openModal(matchForm(lastMatchDefaults())); break;
+    case 'editMatch': openModal(matchForm(get(el.dataset.id))); break;
+    case 'openMatch': LOCAL.cur = el.dataset.id; saveLocal(); go('teilnehmer'); break;
+    case 'closeModal': closeModal(); break;
+    case 'saveMatch': {
+      const id = el.dataset.id; const base = id ? Object.assign({}, get(id)) : Object.assign({id:uid('m_'), t:'match'}, lastMatchDefaults());
+      Object.assign(base, {name:$('#fName').value.trim()||'Bewerb', datum:$('#fDatum').value, prog:$('#fProg').value, maxDg:+$('#fDg').value, kurz:$('#fKurz').value.trim(), kaliber:$('#fKal').value.trim(), jw:$('#fJw').checked,
+        leiterF:$('#fLf').value.trim(), leiterN:$('#fLn').value.trim(), edv:$('#fEdv').value.trim(), richter:$('#fKr').value});
+      put(base); if(!id){ LOCAL.cur = base.id; saveLocal(); } closeModal(); render(); break; }
+    case 'delMatch': {
+      const id = el.dataset.id; const n = shootersOf(id).length;
+      if(!confirm(`Bewerb mit ${n} Teilnehmern und allen Ergebnissen löschen? Das betrifft auch die Jahreswertung.`)) return;
+      shootersOf(id).forEach(s => { for(let d=1; d<=5; d++){ if(get('r_'+s.id+'_'+d)) delRec('r_'+s.id+'_'+d); } delRec(s.id); });
+      delRec(id); if(LOCAL.cur === id) LOCAL.cur = ''; saveLocal(); closeModal(); render(); break; }
+    case 'delWeg': el.dataset.ids.split(',').forEach(id => delRec(id)); closeModal(); render(); toast('Entfernt'); break;
+    case 'autoHalle': {
+      const q = squadsOf(m.id).find(x=>x.key===el.dataset.key); if(!q) return;
+      const used = {'3':new Set(),'4':new Set()}; q.list.forEach(s=>{ if(s.halle && s.stand) used[s.halle].add(+s.stand); });
+      let n = 0;
+      q.list.filter(s=>!s.halle || !s.stand).sort((a,b)=>coll.compare(a.nach,b.nach)).forEach(s => {
+        for(const h of (s.halle ? [s.halle] : ['3','4'])){ for(let st=1; st<=6; st++){ if(!used[h].has(st)){ used[h].add(st); put(Object.assign({}, s, {halle:h, stand:String(st)})); n++; return; } } }
+      });
+      toast(n ? n+' Schützen eingeteilt' : 'Keine freien Plätze mehr'); render(); break; }
+    case 'addShooter': {
+      const s = {id:'', t:'shooter', mid:m.id, nach:'', vor:'', verein:'SSV Kellerberg', klCS:'', halle:'', stand:''};
+      openModal(`<div class="modal"><div class="box"><h2>Schütze hinzufügen</h2>${shooterForm(s,m)}<div class="row" style="margin-top:12px"><span class="grow"></span><button class="btn sec" data-act="closeModal">Abbrechen</button><button class="btn" data-act="saveShooter" data-id="">Speichern</button></div></div></div>`); break; }
+    case 'saveShooter': {
+      const id = el.dataset.id; const s = id ? get(id) : {id:uid('s_'), t:'shooter', mid:m.id, klCS:''};
+      const c = readShooterForm(s, m); if(!c.nach){ toast('Nachname fehlt'); return; }
+      put(c); closeModal(); render(); toast('Gespeichert'); break; }
+    case 'delShooter': {
+      const s = get(el.dataset.id); if(!confirm(`${s.nach} ${s.vor} mit allen Ergebnissen löschen?`)) return;
+      for(let d=1; d<=5; d++){ if(get('r_'+s.id+'_'+d)) delRec('r_'+s.id+'_'+d); } delRec(s.id); closeModal(); render(); break; }
+    case 'openShooter': openShooter(el.dataset.id); break;
+    case 'klAuto': { const s = get(el.dataset.id); put(Object.assign({}, s, {klMan:false, kl:''})); render(); break; }
+    case 'moreDg': {
+      const s = get(el.dataset.id); MORE[s.id] = (MORE[s.id]||0) + 1;
+      const box = el.closest('.sc') || el.closest('.box'); if(box && box.classList.contains('sc')) box.outerHTML = shooterCard(s, m); else openShooter(s.id); break; }
+    case 'erTab': erTab = el.dataset.k; render(); break;
+    case 'printErg': printErgDialog(m); break;
+    case 'doPrintErg': {
+      const ks = [...document.querySelectorAll('.pe:checked')].map(x=>x.value); const deck = $('#peDeck').checked; closeModal();
+      doPrint(ks.map(k => (deck ? deckblatt(m) + funktionaere(m) : '') + ergListe(m, k)).join('')); break; }
+    case 'printUrk': {
+      let out = '';
+      KL.forEach(k => { if(!ukSel.kl[k]) return; ranking(m,k).slice(0,6).forEach(e => { const on = ukSel.x[e.s.id] != null ? ukSel.x[e.s.id] : e.rank <= ukN; if(on) out += urkunde(m, e); }); });
+      if(!out){ toast('Keine Urkunde ausgewählt'); return; } doPrint(out); break; }
+    case 'printTL': doPrint(teilnehmerListe(m, el.dataset.k)); break;
+    case 'printHalle': doPrint(hallenblatt(m)); break;
+    case 'printJw': { const h = jwPrint(); if(!h){ toast('Nichts zu drucken'); return; } doPrint(h); break; }
+    case 'jwT': jwSave((s,d) => { const p = d.people.find(x=>x.k===el.dataset.k); let l = p.sel.slice(); const mi = el.dataset.m; l = l.includes(mi) ? l.filter(x=>x!==mi) : l.concat(mi); s.sel[p.k] = l; }); break;
+    case 'jwReset': jwSave(s => { delete s.sel[el.dataset.k]; }); break;
+    case 'saveStation': {
+      LOCAL.station = $('#stUrl').value.trim().replace(/\/+$/,''); if(LOCAL.station && !/^https?:\/\//.test(LOCAL.station)) LOCAL.station = 'http://' + LOCAL.station;
+      LOCAL.stationManual = !!LOCAL.station && LOCAL.station !== location.origin; LOCAL.devName = $('#devName').value.trim(); saveLocal(); await doSync(true); render(); break; }
+    case 'syncNow': await doSync(true); render(); break;
+    case 'export': {
+      const txt = JSON.stringify({app:'sgkp', v:VERSION, exported:new Date().toISOString(), recs:DB.recs}, null, 1);
+      const fn = 'SGKP-Daten_' + new Date().toISOString().slice(0,16).replace(/[:T]/g,'-') + '.json';
+      if(window.Android && Android.saveFile){ const r = Android.saveFile(fn, txt); toast(r ? 'Gespeichert unter: ' + r : 'Speichern fehlgeschlagen', 5000); break; }
+      const blob = new Blob([txt], {type:'application/json'});
+      const aa = document.createElement('a'); aa.href = URL.createObjectURL(blob); aa.download = fn; document.body.appendChild(aa); aa.click(); aa.remove(); break; }
+  }
+});
+document.addEventListener('change', async ev => {
+  const el = ev.target; const a = el.dataset.act; const m = curMatch();
+  if(!a) return;
+  const sh = el.dataset.id ? get(el.dataset.id) : null;
+  switch(a){
+    case 'setKl': { const auto = autoKl(sh, m); put(Object.assign({}, sh, el.value === auto ? {klMan:false, kl:''} : {klMan:true, kl:el.value})); render(); break; }
+    case 'setHalle': put(Object.assign({}, sh, {halle:el.value})); render(); break;
+    case 'setStand': {
+      const st = el.value; const clash = st && sh.halle ? squadsOf(m.id).find(q=>q.key===sqKey(sh)).list.find(o=>o.id!==sh.id && o.halle===sh.halle && String(o.stand)===st) : null;
+      put(Object.assign({}, sh, {stand:st})); if(clash) toast(`Stand ${st} in Halle ${sh.halle} ist auch ${clash.nach} ${clash.vor} zugeteilt`, 4000); render(); break; }
+    case 'setSquad': { const q = squadsOf(m.id).find(o=>o.key===el.value); const r = q.list[0]; put(Object.assign({}, sh, {squad:r.squad, sqDatum:r.sqDatum, sqStart:r.sqStart, sqEnde:r.sqEnde, halle:'', stand:''})); render(); break; }
+    case 'setVerein': { const s0 = settings(); s0.vereine[el.dataset.v] = el.value.trim(); put(s0); break; }
+    case 'setUrk': { const s0 = settings(); s0.urk[el.dataset.k] = el.value.trim() || KL_URK_DEF[el.dataset.k]; put(s0); break; }
+    case 'setHeim': { const s0 = settings(); s0.heim = el.value.trim() || 'kellerberg|ssvk'; put(s0); break; }
+    case 'hSq': hSel.sq = el.value; render(); break;
+    case 'hH': hSel.h = el.value; render(); break;
+    case 'ukN': ukN = +el.value; ukSel.x = {}; render(); break;
+    case 'ukKl': ukSel.kl[el.dataset.k] = el.checked; break;
+    case 'ukX': ukSel.x[el.dataset.id] = el.checked; break;
+    case 'jwYear': jw.year = el.value; jw.prog = ''; render(); break;
+    case 'jwProg': jw.prog = el.value; render(); break;
+    case 'jwN': jwSave(s => { s.n = +el.value; s.sel = {}; }); break;
+    case 'jwHome': jw.home = el.checked; render(); break;
+    case 'jwKl': jwSave(s => { s.kl[el.dataset.k] = el.value; }); break;
+    case 'importNew': case 'importCur': {
+      const f = el.files[0]; if(!f) return;
+      try{
+        const rows = await readSheet(f); const parsed = parseCompsign(rows);
+        if(!parsed.list.length && !parsed.ab.length){ toast('In der Datei wurden keine Teilnehmer gefunden'); return; }
+        let mm = m;
+        if(a === 'importNew'){
+          const x = parsed.list[0] || parsed.ab[0];
+          mm = put(Object.assign({id:uid('m_'), t:'match'}, lastMatchDefaults(), {name: x.bewerb || f.name.replace(/\.[^.]+$/,''), datum: isoFromDe(x.bewDatum) || new Date().toISOString().slice(0,10), prog: guessProg(x.bewerb)}));
+          LOCAL.cur = mm.id; LOCAL.view = 'teilnehmer'; saveLocal();
+        }
+        const r = importInto(mm, parsed); render(); showImportResult(mm, r);
+        if(a === 'importNew') toast('Bewerb angelegt: ' + mm.name + ' (' + PROG[mm.prog].name + ') – bei Bedarf unter „Bewerbe → Bearbeiten“ anpassen', 5000);
+      }catch(e){ console.error(e); toast('Datei konnte nicht gelesen werden: ' + e.message, 5000); }
+      el.value = ''; break; }
+    case 'importJson': {
+      const f = el.files[0]; if(!f) return;
+      try{ const j = JSON.parse(await f.text()); let n = 0;
+        Object.values(j.recs||{}).forEach(r => { const l = DB.recs[r.id]; if(!l || r.u > l.u){ DB.recs[r.id] = r; DB.dirty[r.id] = 1; n++; } });
+        saveDBnow(); syncSoon(); render(); toast(n + ' Einträge übernommen'); }catch(e){ toast('Import fehlgeschlagen: ' + e.message); }
+      el.value = ''; break; }
+  }
+});
+document.addEventListener('input', ev => {
+  const el = ev.target;
+  if(el.dataset.sid){ onScoreInput(el); return; }
+  if(el.dataset.act === 'tnFilter'){ tnFilter = el.value; clearTimeout(window._tf); window._tf = setTimeout(()=>{ render(); const i = document.querySelector('[data-act=tnFilter]'); if(i){ i.focus(); i.setSelectionRange(i.value.length,i.value.length); } }, 250); }
+});
+document.addEventListener('keydown', ev => {
+  const el = ev.target; if(!el.dataset || !el.dataset.sid) return;
+  if(ev.key === 'Enter'){ ev.preventDefault(); focusNext(el); }
+});
+document.addEventListener('focusin', ev => { const el = ev.target; if(el.dataset && el.dataset.sid && el.select) setTimeout(()=>el.select(), 0); });
+
+/* ---------------- Start ---------------- */
+(async function start(){
+  loadAll();
+  await detectStation();
+  render();
+  if(stationURL()) doSync();
+})();

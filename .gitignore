@@ -1,0 +1,4 @@
+android/out/
+android/assets/
+*.keystore
+station/SGKP-Daten/
