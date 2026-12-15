@@ -1,6 +1,11 @@
 package at.ssvk.sgkp;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.widget.EditText;
+import android.webkit.JsPromptResult;
+import android.webkit.JsResult;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -46,6 +51,24 @@ public class MainActivity extends Activity {
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onJsAlert(WebView v, String url, String msg, final JsResult r) {
+                new AlertDialog.Builder(MainActivity.this).setTitle("SGKP").setMessage(msg).setCancelable(false)
+                    .setPositiveButton("OK", new DialogInterface.OnClickListener(){ public void onClick(DialogInterface d,int w){ r.confirm(); }}).show();
+                return true;
+            }
+            @Override public boolean onJsConfirm(WebView v, String url, String msg, final JsResult r) {
+                new AlertDialog.Builder(MainActivity.this).setTitle("SGKP").setMessage(msg).setCancelable(false)
+                    .setPositiveButton("OK", new DialogInterface.OnClickListener(){ public void onClick(DialogInterface d,int w){ r.confirm(); }})
+                    .setNegativeButton("Abbrechen", new DialogInterface.OnClickListener(){ public void onClick(DialogInterface d,int w){ r.cancel(); }}).show();
+                return true;
+            }
+            @Override public boolean onJsPrompt(WebView v, String url, String msg, String def, final JsPromptResult r) {
+                final EditText in = new EditText(MainActivity.this); in.setText(def == null ? "" : def);
+                new AlertDialog.Builder(MainActivity.this).setTitle("SGKP").setMessage(msg).setView(in).setCancelable(false)
+                    .setPositiveButton("OK", new DialogInterface.OnClickListener(){ public void onClick(DialogInterface d,int w){ r.confirm(in.getText().toString()); }})
+                    .setNegativeButton("Abbrechen", new DialogInterface.OnClickListener(){ public void onClick(DialogInterface d,int w){ r.cancel(); }}).show();
+                return true;
+            }
             @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
                 if (fileCb != null) fileCb.onReceiveValue(null);
                 fileCb = cb;

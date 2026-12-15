@@ -845,7 +845,7 @@ function urkunde(m, e){
     <div class="pic"><img src="${IMG.pist2}"><div class="ov"><div class="rk">${e.rank}. Rang</div><div class="rg">mit ${e.tot} Ringen</div></div></div>
     <div class="sg"><img src="${IMG.sig}"></div></div>`);
 }
-function sqShort(s){ const v = /vorschie/i.test(s.squad||'') ? ' Vorschießen' : ''; return (s.sqDatum ? s.sqDatum.slice(0,6)+' ' : '') + (s.sqStart||'') + (s.sqEnde?'–'+s.sqEnde:'') + v; }
+function sqShort(s){ const v = /vorschie/i.test(s.squad||'') ? ' Vorsch.' : ''; return (s.sqDatum ? s.sqDatum.slice(0,6)+' ' : '') + (s.sqStart||'') + (s.sqEnde?'–'+s.sqEnde:'') + v; }
 function teilnehmerListe(m, kind){
   const sh = shootersOf(m.id);
   const head = (t) => `<div class="ll-h"><img src="${IMG.logo}"><div>${esc(m.name)}<div style="font-size:11pt;font-weight:400">${t}</div></div><div class="s">${longDate(m.datum,true)}<br>${PROG[m.prog].name}</div></div>`;
@@ -854,7 +854,7 @@ function teilnehmerListe(m, kind){
     const l = sh.slice().sort((a,b)=>coll.compare(a.nach,b.nach)||coll.compare(a.vor,b.vor));
     for(let i=0;i<l.length;i+=cap) pages.push(l.slice(i,i+cap));
     if(!pages.length) pages.push([]);
-    return pages.map((rows,pi)=>pg(`${head('Teilnehmerliste nach Alphabet ('+sh.length+')')}<table class="ll"><tr><th>Nr.</th><th>Name</th><th>Vorname</th><th>Verein</th><th class="c">Klasse</th><th>Startzeit</th><th class="c">Halle</th><th class="c">Stand</th><th class="c">bezahlt</th></tr>
+    return pages.map((rows,pi)=>pg(`${head('Teilnehmerliste nach Alphabet ('+sh.length+')')}<table class="ll" style="table-layout:fixed"><colgroup><col style="width:9mm"><col style="width:32mm"><col style="width:26mm"><col style="width:27mm"><col style="width:13mm"><col style="width:38mm"><col style="width:11mm"><col style="width:11mm"><col style="width:15mm"></colgroup><tr><th>Nr.</th><th>Name</th><th>Vorname</th><th>Verein</th><th class="c">Klasse</th><th>Startzeit</th><th class="c">Halle</th><th class="c">Stand</th><th class="c">bezahlt</th></tr>
      ${rows.map((s,i)=>`<tr><td>${pi*cap+i+1}</td><td><b>${esc(s.nach)}</b></td><td>${esc(s.vor)}</td><td>${esc(clubShort(s.verein))}</td><td class="c">${klOf(s,m)}</td><td>${esc(sqShort(s))}</td><td class="c">${esc(s.halle)}</td><td class="c">${esc(s.stand)}</td><td class="c">${s.paid?"✓ "+(+s.starts||1):""}</td></tr>`).join('')}</table>
      <div class="el-foot"><span>${esc(m.name)}</span><span class="r">Seite ${pi+1} von ${pages.length}</span></div>`)).join('');
   }
@@ -865,7 +865,7 @@ function teilnehmerListe(m, kind){
     cur.push({q, rows}); lines += need;
   });
   if(cur.length) pages.push(cur); if(!pages.length) pages.push([]);
-  return pages.map((gs,pi)=>pg(`${head('Teilnehmerliste nach Startzeit')}<table class="ll"><tr><th>Startzeit</th><th>Halle</th><th>Stand</th><th>Name</th><th>Vorname</th><th>Verein</th><th class="c">Klasse</th><th class="c">bezahlt</th></tr>
+  return pages.map((gs,pi)=>pg(`${head('Teilnehmerliste nach Startzeit')}<table class="ll" style="table-layout:fixed"><colgroup><col style="width:17mm"><col style="width:12mm"><col style="width:12mm"><col style="width:36mm"><col style="width:30mm"><col style="width:35mm"><col style="width:15mm"><col style="width:18mm"></colgroup><tr><th>Startzeit</th><th>Halle</th><th>Stand</th><th>Name</th><th>Vorname</th><th>Verein</th><th class="c">Klasse</th><th class="c">bezahlt</th></tr>
     ${gs.map(g=>`<tr class="g"><td colspan="8">${esc(g.q.label)} – ${g.rows.length} Schützen</td></tr>`+g.rows.map(s=>`<tr><td>${esc(s.sqStart||'')}</td><td>${esc(s.halle)}</td><td>${esc(s.stand)}</td><td><b>${esc(s.nach)}</b></td><td>${esc(s.vor)}</td><td>${esc(clubShort(s.verein))}</td><td class="c">${klOf(s,m)}</td><td class="c">${s.paid?"✓ "+(+s.starts||1):""}</td></tr>`).join('')).join('')}</table>
     <div class="el-foot"><span>${esc(m.name)}</span><span class="r">Seite ${pi+1} von ${pages.length}</span></div>`)).join('');
 }
@@ -951,7 +951,7 @@ document.addEventListener('click', async ev => {
     case 'printTL': doPrint(teilnehmerListe(m, el.dataset.k)); break;
     case 'printHalle': doPrint(hallenblatt(m)); break;
     case 'printRules': doPrint(RULES.pages.map(src => pg(`<img src="${src}" style="width:100%;height:100%;object-fit:contain">`)).join('')); break;
-    case 'openRulesSrc': { const u = (typeof RULES!=='undefined' && RULES.src) || 'https://www.zielsport.at'; try{ window.open(u, '_blank'); }catch(e){} break; }
+    case 'openRulesSrc': { const u = (typeof RULES!=='undefined' && RULES.src) || 'https://www.zielsport.at'; if(window.Android){ location.href = u; } else { try{ window.open(u, '_blank'); }catch(e){} } break; }
     case 'setStarts': { const sh = get(el.dataset.id); put(Object.assign({}, sh, {starts:+el.dataset.n})); render(); break; }
     case 'setHalleBtn': { const sh = get(el.dataset.id); const h = sh.halle === el.dataset.h ? '' : el.dataset.h;
       if(h && hallCount(m, sh, h) >= 6) toast('Halle '+h+' ist für diese Startzeit schon voll (6/6)', 4000);
