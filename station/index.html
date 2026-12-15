@@ -2722,15 +2722,15 @@ setInterval(()=>{ if(stationURL() && !document.hidden) doSync(); }, 6000);
 /* ---------------- Render-Gerüst ---------------- */
 const VIEWS = [
   ['bewerbe','Bewerbe'],['kassa','Kassa'],['teilnehmer','Teilnehmer & Einteilung'],['listen','Teilnehmerlisten'],['halle','Halle / Eingabe'],
-  ['ergebnisse','Ergebnisse'],['urkunden','Urkunden'],['jahr','Jahreswertung'],['regeln','Regeln'],['abgleich','Abgleich & Einstellungen']
+  ['ergebnisse','Ergebnisse'],['urkunden','Urkunden'],['jahr','Jahreswertung'],['verteiler','Verteiler'],['regeln','Regeln'],['abgleich','Abgleich & Einstellungen']
 ];
-const NEED_MATCH = ['kassa','teilnehmer','listen','halle','ergebnisse','urkunden'];
+const NEED_MATCH = ['verteiler','kassa','teilnehmer','listen','halle','ergebnisse','urkunden'];
 function render(){
   const m = curMatch();
   if(NEED_MATCH.includes(LOCAL.view) && !m) LOCAL.view = 'bewerbe';
   $('#matchName').textContent = m ? (m.name + ' · ' + deDate(m.datum) + ' · ' + PROG[m.prog].name) : 'kein Bewerb gewählt';
   $('#tabs').innerHTML = VIEWS.map(([k,t]) => `<button data-view="${k}" class="${LOCAL.view===k?'act':''}" ${NEED_MATCH.includes(k)&&!m?'disabled':''}>${t}</button>`).join('');
-  const fn = {bewerbe:vBewerbe, kassa:vKassa, teilnehmer:vTeilnehmer, listen:vListen, halle:vHalle, ergebnisse:vErgebnisse, urkunden:vUrkunden, jahr:vJahr, regeln:vRegeln, abgleich:vAbgleich}[LOCAL.view];
+  const fn = {bewerbe:vBewerbe, kassa:vKassa, teilnehmer:vTeilnehmer, listen:vListen, halle:vHalle, ergebnisse:vErgebnisse, urkunden:vUrkunden, jahr:vJahr, verteiler:vVerteiler, regeln:vRegeln, abgleich:vAbgleich}[LOCAL.view];
   $('#main').innerHTML = fn(m);
   if(LOCAL.view === 'abgleich') drawQR();
   setSync(syncState);
@@ -2921,7 +2921,7 @@ function shooterForm(s, m){
   const ms = members(); const mm = memberOf(s);
   return `${ms.length?`<div class="row" style="margin-bottom:6px"><label class="f grow">Mitglied (SSVK)<input id="sMem" list="memList" placeholder="Name tippen und Mitglied wählen…" value="${mm&&mm.m?esc(mm.m.nach+' '+mm.m.vor+' ('+mm.m.nr+')'):''}"></label>
    <datalist id="memList">${ms.map(x=>`<option value="${esc(x.nach+' '+x.vor+' ('+x.nr+')')}">`).join('')}</datalist></div>`:''}
-  <div class="row"><label class="f grow">Nachname<input id="sNach" value="${esc(s.nach)}"></label><label class="f grow">Vorname<input id="sVor" value="${esc(s.vor)}"></label><label class="f grow">Verein<input id="sVer" value="${esc(s.verein)}"></label></div>
+  <div class="row"><label class="f grow">Nachname<input id="sNach" value="${esc(s.nach)}"></label><label class="f grow">Vorname<input id="sVor" value="${esc(s.vor)}"></label><label class="f grow">Verein<input id="sVer" value="${esc(s.verein)}"></label><label class="f grow">E-Mail<input id="sMail" type="email" value="${esc(s.email)}"></label></div>
   <div class="row" style="margin-top:6px"><label class="f">Jahrgang<input id="sJg" type="number" value="${esc(s.jg)}" style="width:100px"></label>
   <label class="f">Geschlecht<select id="sGs"><option value="">–</option><option value="m" ${s.gs==='m'?'selected':''}>männlich</option><option value="w" ${s.gs==='w'?'selected':''}>weiblich</option></select></label>
   <label class="f">Klasse<select id="sKl"><option value="">automatisch (${autoKl(s,m)})</option>${KL.map(k=>`<option ${s.klMan&&s.kl===k?'selected':''}>${k}</option>`).join('')}</select></label>
@@ -2935,7 +2935,7 @@ function shooterForm(s, m){
 }
 function readShooterForm(s, m){
   const c = Object.assign({}, s);
-  c.nach = $('#sNach').value.trim(); c.vor = $('#sVor').value.trim(); c.verein = $('#sVer').value.trim();
+  c.nach = $('#sNach').value.trim(); c.vor = $('#sVor').value.trim(); c.verein = $('#sVer').value.trim(); c.email = $('#sMail').value.trim();
   c.jg = $('#sJg').value.trim(); c.gs = $('#sGs').value; const k = $('#sKl').value; c.klMan = !!k; c.kl = k;
   c.halle = $('#sHa').value; c.stand = $('#sSt').value; c.ak = $('#sAk').checked; c.status = $('#sStat').value; c.statusNote = c.status ? $('#sStatN').value.trim() : '';
   if($('#sMem')){ const v = $('#sMem').value.trim(); const mt = v.match(/\(([^)]+)\)\s*$/); if(!v) c.memNo = '-'; else if(mt){ c.memNo = mt[1]; } }
@@ -3124,6 +3124,94 @@ function vJahr(){
    ${blocks || '<div class="card empty">Für diese Auswahl gibt es noch keine Ergebnisse.</div>'}`;
 }
 function jwSave(fn){ const d = jwData(); const s = JSON.parse(JSON.stringify(d.sel)); fn(s, d); put(s); render(); }
+
+/* ---------------- Ansicht: Verteiler ---------------- */
+let vt = {mode:'alle', sel:{}, subj:'', intro:'', cfg:null, hasPass:false, cfgErr:'', busy:false, log:[]};
+const validMail = e => /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(String(e||'').trim());
+function vtParticipants(m){ return shootersOf(m.id).filter(s => !s.ak && (s.status || evalShooter(s,m).best)).sort((a,b)=>coll.compare(a.nach,b.nach)||coll.compare(a.vor,b.vor)); }
+async function vtLoadCfg(){
+  const base = stationURL(); if(!base){ vt.cfgErr = 'nostation'; return; }
+  try{ const r = await fetch(base + '/api/mailconfig', {cache:'no-store'}); const j = await r.json(); vt.cfg = j.cfg; vt.hasPass = j.hasPass; vt.cfgErr = ''; }
+  catch(e){ vt.cfgErr = 'offline'; }
+}
+function vVerteiler(m){
+  if(vt._m !== m.id){ vt._m = m.id; vt.sel = {}; vt.log = []; vt.subj = `Ergebnisse ${m.name} vom ${deDate(m.datum)}`; vt.intro = `anbei deine Ergebnisse vom ${m.name} am ${deDate(m.datum)} sowie die Klassen- und Gesamtwertung.\n\nVielen Dank für deine Teilnahme!\nSSV Kellerberg`; }
+  if(!vt.cfg && !vt.cfgErr && stationURL()){ vtLoadCfg().then(()=>{ if(LOCAL.view==='verteiler') softRender(); }); }
+  const list = vtParticipants(m); const withMail = list.filter(s=>validMail(s.email));
+  const c = vt.cfg || {};
+  const chosen = vt.mode === 'alle' ? withMail : withMail.filter(s=>vt.sel[s.id]);
+  const st = stationURL();
+  return `<div class="card"><h2>Verteiler – Ergebnisse per E-Mail</h2>
+   <div class="row"><label class="chk"><input type="radio" name="vtm" data-act="vtMode" value="alle" ${vt.mode==='alle'?'checked':''}> an alle Teilnehmer (${withMail.length} mit E-Mail-Adresse)</label>
+   <label class="chk"><input type="radio" name="vtm" data-act="vtMode" value="einzeln" ${vt.mode==='einzeln'?'checked':''}> nur an ausgewählte Schützen</label></div>
+   <div class="row" style="margin-top:8px"><label class="f grow">Betreff<input id="vtSubj" value="${esc(vt.subj)}" data-act="vtSubj"></label></div>
+   <label class="f" style="margin-top:6px">Text (nach „Hallo Vorname,“)<textarea id="vtIntro" data-act="vtIntro">${esc(vt.intro)}</textarea></label>
+   <p class="mut">Jede Mail enthält: die eigenen Serien und Durchgänge, den Rang in der Klasse und gesamt, die Wertung der eigenen Klasse und die Gesamtwertung.</p>
+   <div class="row"><button class="btn sec" data-act="vtPreview" ${chosen.length?'':'disabled'}>Vorschau</button>
+    <button class="btn" data-act="vtSend" ${chosen.length && !vt.busy?'':'disabled'}>${vt.busy?'wird gesendet…':`An ${chosen.length} Schützen senden`}</button>
+    ${!st?'<span class="badge warn">Ohne SGKP-PC wird jede Mail einzeln im Mailprogramm geöffnet</span>':''}</div>
+   ${vt.log.length?`<div style="margin-top:8px;max-height:160px;overflow:auto;font-size:13px">${vt.log.map(l=>`<div style="color:${l.ok?'var(--ok)':'#a11'}">${l.ok?'✓':'✗'} ${esc(l.t)}</div>`).join('')}</div>`:''}</div>
+  <div class="card"><div class="row"><h3 class="grow">Teilnehmer</h3>${vt.mode==='einzeln'?`<button class="btn sm sec" data-act="vtAll" data-v="1">alle markieren</button><button class="btn sm sec" data-act="vtAll" data-v="0">keine</button>`:''}</div>
+   <div class="scroll"><table class="t"><tr>${vt.mode==='einzeln'?'<th></th>':''}<th>Name</th><th>Klasse</th><th>Ergebnis</th><th>E-Mail</th><th>gesendet</th></tr>
+   ${list.map(s=>{ const ok = validMail(s.email); const ev = evalShooter(s,m);
+     return `<tr style="${ok?'':'opacity:.55'}">${vt.mode==='einzeln'?`<td><input type="checkbox" data-act="vtSel" data-id="${s.id}" ${vt.sel[s.id]?'checked':''} ${ok?'':'disabled'} style="width:22px;height:22px"></td>`:''}
+      <td><span class="link" data-act="openShooter" data-id="${s.id}">${esc(s.nach)} ${esc(s.vor)}</span></td><td>${klOf(s,m)}</td><td>${s.status||(ev.best?ev.tot:'')}</td>
+      <td>${ok?esc(s.email):'<span class="badge warn">keine Adresse</span>'}</td><td class="mut">${s.mailedAt?new Date(s.mailedAt).toLocaleString('de-AT',{dateStyle:'short',timeStyle:'short'}):''}</td></tr>`; }).join('')}
+   </table></div><p class="mut">Fehlende Adressen im Schützenblatt (Tipp auf den Namen) ergänzen.</p></div>
+  <div class="card"><h3>Mailversand (am SGKP-PC eingerichtet)</h3>
+   ${!st ? `<p class="mut">Kein SGKP-PC verbunden. Mit verbundenem PC versendet SGKP die Mails selbstständig über das hier eingetragene Postfach.</p>` :
+     vt.cfgErr==='offline' ? `<p class="badge warn">SGKP-PC nicht erreichbar</p>` : `
+   <div class="row"><label class="f grow">Absender-Adresse<input id="mcFrom" value="${esc(c.from)}" placeholder="z. B. ergebnisse@ssv-kellerberg.at"></label><label class="f grow">Absender-Name<input id="mcName" value="${esc(c.fromName||'SSV Kellerberg')}"></label></div>
+   <div class="row" style="margin-top:6px"><label class="f grow">Postausgangsserver (SMTP)<input id="mcHost" value="${esc(c.host)}" placeholder="z. B. smtp.gmail.com"></label>
+    <label class="f">Port<input id="mcPort" type="number" value="${esc(c.port||587)}" style="width:90px"></label>
+    <label class="f">Verschlüsselung<select id="mcSec"><option value="starttls" ${c.sec!=='ssl'?'selected':''}>STARTTLS (587)</option><option value="ssl" ${c.sec==='ssl'?'selected':''}>SSL/TLS (465)</option></select></label></div>
+   <div class="row" style="margin-top:6px"><label class="f grow">Benutzername<input id="mcUser" value="${esc(c.user)}" autocomplete="off"></label>
+    <label class="f grow">Passwort ${vt.hasPass?'(gespeichert – leer lassen = unverändert)':''}<input id="mcPass" type="password" autocomplete="new-password"></label></div>
+   <div class="row" style="margin-top:8px"><button class="btn" data-act="mcSave">Speichern</button><button class="btn sec" data-act="mcTest">Testmail an Absender</button></div>
+   <p class="mut">Das Passwort bleibt nur am SGKP-PC (Datei SGKP-Daten\\mail.json) und wird nicht an Tablets übertragen. Bei Gmail/Outlook.com ein „App-Passwort“ verwenden.</p>`}</div>`;
+}
+function mailFor(s, m){
+  const P = PROG[m.prog]; const ev = evalShooter(s,m); const kl = klOf(s,m);
+  const rk = ranking(m, kl), rg = ranking(m); const myK = rk.find(e=>e.s.id===s.id), myG = rg.find(e=>e.s.id===s.id);
+  const td = 'style="padding:3px 6px;border-bottom:1px solid #ddd"', th = 'style="padding:4px 6px;background:#26246e;color:#fff;text-align:left"';
+  const ser = ev.dgs.map(d=>`<tr><td ${td}>${d.dg}. Start</td><td ${td}>${P.pT}: ${d.ps.join(' · ')} = <b>${d.p}</b></td><td ${td}>${P.dT}: ${d.ds.join(' · ')} = <b>${d.d}</b></td><td ${td}><b>${d.tot}</b>${ev.best && ev.best.dg===d.dg && ev.dgs.length>1?' ★':''}</td></tr>`).join('');
+  const tbl = (l, me) => `<table style="border-collapse:collapse;font-size:13px"><tr><th ${th}>Rang</th><th ${th}>Name</th><th ${th}>Verein</th><th ${th}>Kl.</th><th ${th}>Ringe</th></tr>${l.map(e=>`<tr style="${e.s.id===me?'background:#fff3c4;font-weight:bold':''}"><td ${td}>${e.rank}</td><td ${td}>${esc(e.s.nach)} ${esc(e.s.vor)}</td><td ${td}>${esc(clubShort(e.s.verein))}</td><td ${td}>${e.kl}</td><td ${td}>${e.out?e.s.status:e.tot}</td></tr>`).join('')}</table>`;
+  const head = s.status ? `<p><b>Status: ${s.status} (${esc(s.statusNote||STATUS[s.status])})</b></p>` : `<p style="font-size:16px"><b>Dein Ergebnis: ${ev.best?ev.tot:'–'} Ringe</b> · ${myK?myK.rank+'. Rang in Klasse '+kl:''}${myG?' · '+myG.rank+'. Rang gesamt (von '+rg.length+')':''}</p>`;
+  const html = `<div style="font-family:Segoe UI,Arial,sans-serif;color:#111;max-width:720px">
+   <h2 style="color:#26246e;margin:0">${esc(m.name)}</h2><div style="color:#555">${longDate(m.datum,true)} · ${P.name}</div>
+   <p>Hallo ${esc(s.vor)},</p><p>${esc(vt.intro).replace(/\n/g,'<br>')}</p>${head}
+   ${ser?`<table style="border-collapse:collapse;font-size:13px">${ser}</table>`:''}
+   <h3 style="color:#26246e">${esc(KL_NAME[kl])}</h3>${tbl(rankingFull(m,kl), s.id)}
+   <h3 style="color:#26246e">Gesamtwertung</h3>${tbl(rankingFull(m), s.id)}
+   <p style="color:#777;font-size:11px">Irrtum vorbehalten. SSV Kellerberg · 1230 Wien Halauskagasse 1/1 · www.ssv-kellerberg.at</p></div>`;
+  const text = `Hallo ${s.vor},\n\n${vt.intro}\n\n${m.name} – ${longDate(m.datum,true)} – ${P.name}\n` +
+    (s.status ? `Status: ${s.status}\n` : `Dein Ergebnis: ${ev.best?ev.tot:'-'} Ringe${myK?`, ${myK.rank}. Rang in Klasse ${kl}`:''}${myG?`, ${myG.rank}. Rang gesamt`:''}\n`) +
+    ev.dgs.map(d=>`${d.dg}. Start: ${P.pT} ${d.ps.join('/')} = ${d.p}, ${P.dT} ${d.ds.join('/')} = ${d.d}, gesamt ${d.tot}`).join('\n') +
+    `\n\n${KL_NAME[kl]}:\n` + rankingFull(m,kl).map(e=>`${e.rank}. ${e.s.nach} ${e.s.vor} (${clubShort(e.s.verein)}) ${e.out?e.s.status:e.tot}`).join('\n') +
+    `\n\nGesamtwertung:\n` + rankingFull(m).map(e=>`${e.rank}. ${e.s.nach} ${e.s.vor} (${clubShort(e.s.verein)}) ${e.kl} ${e.out?e.s.status:e.tot}`).join('\n') + '\n\nIrrtum vorbehalten.\nSSV Kellerberg';
+  return {html, text};
+}
+async function vtSendAll(m){
+  const list = vtParticipants(m).filter(s=>validMail(s.email)); const chosen = vt.mode==='alle' ? list : list.filter(s=>vt.sel[s.id]);
+  if(!chosen.length) return;
+  const base = stationURL();
+  if(!base){ // ohne PC: Mailprogramm öffnen (eine Mail)
+    const s = chosen[0]; const mm = mailFor(s,m);
+    location.href = 'mailto:' + encodeURIComponent(s.email) + '?subject=' + encodeURIComponent(vt.subj) + '&body=' + encodeURIComponent(mm.text.slice(0,1800));
+    put(Object.assign({}, s, {mailedAt: new Date().toISOString()})); toast('Mailprogramm geöffnet für ' + s.nach + (chosen.length>1?' – für die nächsten erneut „Senden“ tippen':''), 5000); return;
+  }
+  if(!confirm(`Ergebnis-Mail jetzt an ${chosen.length} Schütze(n) senden?`)) return;
+  vt.busy = true; vt.log = []; render();
+  for(const s of chosen){
+    const mm = mailFor(s,m);
+    try{ const r = await fetch(base + '/api/mail', {method:'POST', headers:{'Content-Type':'text/plain'}, body: JSON.stringify({to:s.email.trim(), subject:vt.subj, html:mm.html, text:mm.text})});
+      const j = await r.json(); if(j.ok){ put(Object.assign({}, get(s.id), {mailedAt: new Date().toISOString()})); vt.log.push({ok:true, t:`${s.nach} ${s.vor} – ${s.email}`}); }
+      else vt.log.push({ok:false, t:`${s.nach} ${s.vor}: ${j.error||r.status}`});
+    }catch(e){ vt.log.push({ok:false, t:`${s.nach} ${s.vor}: ${e.message}`}); }
+    if(LOCAL.view==='verteiler') render();
+  }
+  vt.busy = false; render(); const ok = vt.log.filter(l=>l.ok).length; toast(`${ok} von ${chosen.length} Mails gesendet`, 4000);
+}
 
 /* ---------------- Ansicht: Regeln ---------------- */
 function vRegeln(){
@@ -3361,6 +3449,21 @@ document.addEventListener('click', async ev => {
       [list[i], list[j]] = [list[j], list[i]];
       list.forEach((o,k)=>{ const st = String(k+1); if(String(o.stand) !== st) put(Object.assign({}, o, {stand:st})); });
       render(); break; }
+    case 'vtAll': vtParticipants(m).forEach(s=>{ if(validMail(s.email)) vt.sel[s.id] = el.dataset.v==='1'; }); render(); break;
+    case 'vtPreview': {
+      const list = vtParticipants(m).filter(s=>validMail(s.email)); const c = vt.mode==='alle' ? list : list.filter(s=>vt.sel[s.id]); if(!c.length) return;
+      const mm = mailFor(c[0], m);
+      openModal(`<div class="modal"><div class="box"><div class="row"><h2 class="grow">Vorschau – an ${esc(c[0].email)}</h2><button class="btn sec" data-act="closeModal">Schließen</button></div><p><b>Betreff:</b> ${esc(vt.subj)}</p><div style="border:1px solid var(--line);padding:10px;border-radius:8px">${mm.html}</div></div></div>`); break; }
+    case 'vtSend': vtSendAll(m); break;
+    case 'mcSave': case 'mcTest': {
+      const base = stationURL(); if(!base) return;
+      const cfg = {from:$('#mcFrom').value.trim(), fromName:$('#mcName').value.trim(), host:$('#mcHost').value.trim(), port:+$('#mcPort').value||587, sec:$('#mcSec').value, user:$('#mcUser').value.trim(), pass:$('#mcPass').value};
+      try{ const r = await fetch(base + '/api/mailconfig', {method:'POST', headers:{'Content-Type':'text/plain'}, body:JSON.stringify(cfg)}); const j = await r.json(); vt.cfg = j.cfg; vt.hasPass = j.hasPass; }
+      catch(e){ toast('Speichern fehlgeschlagen: ' + e.message); return; }
+      if(a === 'mcSave'){ toast('Mail-Einstellungen gespeichert'); render(); break; }
+      try{ const r = await fetch(base + '/api/mail', {method:'POST', headers:{'Content-Type':'text/plain'}, body:JSON.stringify({to:cfg.from, subject:'SGKP Testmail', html:'<p>Der Mailversand aus SGKP funktioniert.</p>', text:'Der Mailversand aus SGKP funktioniert.'})}); const j = await r.json();
+        toast(j.ok ? 'Testmail gesendet an ' + cfg.from : 'Fehler: ' + j.error, 7000); }catch(e){ toast('Fehler: ' + e.message, 6000); }
+      render(); break; }
     case 'printJw': { const h = jwPrint(); if(!h){ toast('Nichts zu drucken'); return; } doPrint(h); break; }
     case 'jwT': jwSave((s,d) => { const p = d.people.find(x=>x.k===el.dataset.k); let l = p.sel.slice(); const mi = el.dataset.m; l = l.includes(mi) ? l.filter(x=>x!==mi) : l.concat(mi); s.sel[p.k] = l; }); break;
     case 'jwReset': jwSave(s => { delete s.sel[el.dataset.k]; }); break;
@@ -3388,6 +3491,8 @@ document.addEventListener('change', async ev => {
       let note = sh.statusNote || '';
       if(el.value){ const g = prompt(el.value === 'DQ' ? 'Disqualifikation – Grund (z. B. Regel 11.3.1), optional:' : 'Aufgabe – Grund, optional:', note); if(g === null){ el.value = sh.status || ''; break; } note = g.trim(); }
       put(Object.assign({}, sh, {status: el.value, statusNote: el.value ? note : ''})); render(); break; }
+    case 'vtMode': vt.mode = el.value; render(); break;
+    case 'vtSel': vt.sel[el.dataset.id] = el.checked; render(); break;
     case 'kaOpen': kaOnlyOpen = el.checked; render(); break;
     case 'setFee': put(Object.assign({}, m, {startgeld: el.value})); render(); break;
     case 'setStand': {
@@ -3441,6 +3546,8 @@ document.addEventListener('change', async ev => {
 document.addEventListener('input', ev => {
   const el = ev.target;
   if(el.dataset.sid){ onScoreInput(el); return; }
+  if(el.dataset.act === 'vtSubj'){ vt.subj = el.value; return; }
+  if(el.dataset.act === 'vtIntro'){ vt.intro = el.value; return; }
   if(el.dataset.act === 'kaFilter'){ kaFilter = el.value; clearTimeout(window._kf); window._kf = setTimeout(()=>{ render(); const i = $('#kaSearch'); if(i){ i.focus(); i.setSelectionRange(i.value.length,i.value.length); } }, 200); return; }
   if(el.dataset.act === 'tnFilter'){ tnFilter = el.value; clearTimeout(window._tf); window._tf = setTimeout(()=>{ render(); const i = document.querySelector('[data-act=tnFilter]'); if(i){ i.focus(); i.setSelectionRange(i.value.length,i.value.length); } }, 250); }
 });

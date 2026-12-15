@@ -2,17 +2,23 @@
 package main
 
 import (
+	"bytes"
+	"crypto/tls"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
+	"net/smtp"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,8 +33,8 @@ type Rec = map[string]any
 
 type store struct {
 	mu      sync.Mutex
-	Seq     int64           `json:"seq"`
-	Recs    map[string]Rec  `json:"recs"`
+	Seq     int64            `json:"seq"`
+	Recs    map[string]Rec   `json:"recs"`
 	SeqOf   map[string]int64 `json:"seqOf"`
 	devices map[string]devInfo
 	dirty   bool
@@ -212,6 +218,116 @@ func openBrowser(u string) {
 	}
 }
 
+// ---------- Mailversand ----------
+type mailCfg struct {
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	User     string `json:"user"`
+	Pass     string `json:"pass,omitempty"`
+	From     string `json:"from"`
+	FromName string `json:"fromName"`
+	Sec      string `json:"sec"` // "ssl" (465) oder "starttls" (587)
+}
+
+var mailMu sync.Mutex
+
+func loadMail() mailCfg {
+	var c mailCfg
+	b, err := os.ReadFile(filepath.Join(dataDir, "mail.json"))
+	if err == nil {
+		json.Unmarshal(b, &c)
+	}
+	return c
+}
+
+func wrap76(s string) string {
+	var b strings.Builder
+	for len(s) > 76 {
+		b.WriteString(s[:76] + "\r\n")
+		s = s[76:]
+	}
+	b.WriteString(s)
+	return b.String()
+}
+
+func sendMail(c mailCfg, to, subject, html, text string) error {
+	if c.Host == "" || c.From == "" {
+		return fmt.Errorf("Mailserver ist nicht eingerichtet")
+	}
+	if c.Port == 0 {
+		c.Port = 587
+	}
+	addr := c.Host + ":" + strconv.Itoa(c.Port)
+	boundary := fmt.Sprintf("sgkp%d", time.Now().UnixNano())
+	from := c.From
+	if c.FromName != "" {
+		from = mime.QEncoding.Encode("utf-8", c.FromName) + " <" + c.From + ">"
+	}
+	var m bytes.Buffer
+	m.WriteString("From: " + from + "\r\n")
+	m.WriteString("To: " + to + "\r\n")
+	m.WriteString("Subject: " + mime.QEncoding.Encode("utf-8", subject) + "\r\n")
+	m.WriteString("Date: " + time.Now().Format(time.RFC1123Z) + "\r\n")
+	m.WriteString(fmt.Sprintf("Message-ID: <%d.sgkp@%s>\r\n", time.Now().UnixNano(), c.Host))
+	m.WriteString("MIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"" + boundary + "\"\r\n\r\n")
+	m.WriteString("--" + boundary + "\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n")
+	m.WriteString(wrap76(base64.StdEncoding.EncodeToString([]byte(text))) + "\r\n")
+	m.WriteString("--" + boundary + "\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n")
+	m.WriteString(wrap76(base64.StdEncoding.EncodeToString([]byte(html))) + "\r\n")
+	m.WriteString("--" + boundary + "--\r\n")
+
+	tcfg := &tls.Config{ServerName: c.Host}
+	d := &net.Dialer{Timeout: 20 * time.Second}
+	var cl *smtp.Client
+	if c.Sec == "ssl" || c.Port == 465 {
+		conn, err := tls.DialWithDialer(d, "tcp", addr, tcfg)
+		if err != nil {
+			return err
+		}
+		cl, err = smtp.NewClient(conn, c.Host)
+		if err != nil {
+			return err
+		}
+	} else {
+		conn, err := d.Dial("tcp", addr)
+		if err != nil {
+			return err
+		}
+		cl, err = smtp.NewClient(conn, c.Host)
+		if err != nil {
+			return err
+		}
+		if ok, _ := cl.Extension("STARTTLS"); ok {
+			if err := cl.StartTLS(tcfg); err != nil {
+				return err
+			}
+		}
+	}
+	defer cl.Close()
+	if c.User != "" {
+		if err := cl.Auth(smtp.PlainAuth("", c.User, c.Pass, c.Host)); err != nil {
+			return err
+		}
+	}
+	if err := cl.Mail(c.From); err != nil {
+		return err
+	}
+	if err := cl.Rcpt(to); err != nil {
+		return err
+	}
+	w, err := cl.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(m.Bytes()); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+	return cl.Quit()
+}
+
 func main() {
 	exe, _ := os.Executable()
 	dataDir = filepath.Join(filepath.Dir(exe), "SGKP-Daten")
@@ -245,6 +361,61 @@ func main() {
 		w.Write(b)
 	})
 	mux.HandleFunc("/api/sync", handleSync)
+	mux.HandleFunc("/api/mailconfig", func(w http.ResponseWriter, r *http.Request) {
+		cors(w)
+		if r.Method == http.MethodOptions {
+			return
+		}
+		mailMu.Lock()
+		defer mailMu.Unlock()
+		c := loadMail()
+		if r.Method == http.MethodPost {
+			var n mailCfg
+			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&n); err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			if n.Pass == "" {
+				n.Pass = c.Pass
+			}
+			b, _ := json.MarshalIndent(n, "", " ")
+			os.WriteFile(filepath.Join(dataDir, "mail.json"), b, 0600)
+			c = n
+		}
+		has := c.Pass != ""
+		c.Pass = ""
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"cfg": c, "hasPass": has})
+	})
+	mux.HandleFunc("/api/mail", func(w http.ResponseWriter, r *http.Request) {
+		cors(w)
+		if r.Method == http.MethodOptions {
+			return
+		}
+		var q struct {
+			To      string `json:"to"`
+			Subject string `json:"subject"`
+			HTML    string `json:"html"`
+			Text    string `json:"text"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&q); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		if !strings.Contains(q.To, "@") || strings.ContainsAny(q.To, "\r\n,;") {
+			http.Error(w, "ungültige Adresse", 400)
+			return
+		}
+		mailMu.Lock()
+		c := loadMail()
+		mailMu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if err := sendMail(c, strings.TrimSpace(q.To), q.Subject, q.HTML, q.Text); err != nil {
+			json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	})
 	mux.HandleFunc("/api/export", func(w http.ResponseWriter, r *http.Request) {
 		cors(w)
 		st.mu.Lock()
