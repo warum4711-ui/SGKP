@@ -209,3 +209,6 @@ th.jd{font-size:11px;font-weight:600}
 .yc.none.y2{color:#bbb}
 .jwt tr.zb td{background:#eef0f4}
 .jwt tr.zb td.yc.sel{background:#c9ead6}
+/* jede zweite Zeile hell hinterlegt */
+table.t:not(.jwt) tr:nth-child(even):not(.grp):not([style*="background"]) td{background:#f3f4f8}
+table.el tr:nth-child(even):not([style*="background"]) td,table.ll tr:nth-child(even):not(.g) td{background:#ececec;-webkit-print-color-adjust:exact;print-color-adjust:exact}

@@ -116,6 +116,24 @@ public class MainActivity extends Activity {
                 pm.print("SGKP", web.createPrintDocumentAdapter("SGKP"), a);
             }});
         }
+        @JavascriptInterface public String saveFileB64(String name, String b64) {
+            try { return saveBytes(name, android.util.Base64.decode(b64, android.util.Base64.DEFAULT)); } catch (Exception e) { return ""; }
+        }
+        String saveBytes(String name, byte[] data) {
+            try {
+                File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                if (dir == null || (!dir.exists() && !dir.mkdirs())) dir = getExternalFilesDir(null);
+                File f = new File(dir, name);
+                FileOutputStream o = new FileOutputStream(f); o.write(data); o.close();
+                return f.getAbsolutePath();
+            } catch (Exception e) {
+                try {
+                    File f = new File(getExternalFilesDir(null), name);
+                    FileOutputStream o = new FileOutputStream(f); o.write(data); o.close();
+                    return f.getAbsolutePath();
+                } catch (Exception e2) { return ""; }
+            }
+        }
         @JavascriptInterface public String saveFile(String name, String text) {
             try {
                 File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);

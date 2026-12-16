@@ -4,21 +4,25 @@
    Eine Datei, läuft offline im Browser. Abgleich über die
    SGKP-Station (Windows) im WLAN.
    ========================================================= */
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const PROG = {
   halb:  {name:'Halbprogramm', n:3, pT:'150"', dT:'20"', max:300, desc:'3×5 Schuss in 150 s + 3×5 Schuss in 20 s'},
   voll:  {name:'Vollprogramm', n:6, pT:'150"', dT:'20"', max:600, desc:'6×5 Schuss in 150 s + 6×5 Schuss in 20 s'},
   wende: {name:'Wende',        n:3, pT:'150"', dT:'7"',  max:300, desc:'3×5 Schuss in 150 s + 3×5 Schuss im 7-s-Intervall'}
 };
-const KL = ['A','F','S1','S2','S3','S4'];
-const KL_NAME = {A:'Allgemeine Klasse',F:'Frauen',S1:'Senioren I (50–59)',S2:'Senioren II (60–69)',S3:'Senioren III (70–76)',S4:'Senioren IV (ab 77)'};
-const KL_URK_DEF = {A:'Allgemeinen Klasse',F:'Klasse Frauen',S1:'Klasse Senioren I',S2:'Klasse Senioren II',S3:'Klasse Senioren III',S4:'Klasse Senioren IV'};
+const KL = ['A','S1','S2','S3','S4','F','SF1','SF2','SF3','SF4'];
+const KL_NAME = {A:'Allgemeine Klasse',F:'Frauen',S1:'Senioren I (50–59)',S2:'Senioren II (60–69)',S3:'Senioren III (70–76)',S4:'Senioren IV (ab 77)',SF1:'Seniorinnen I (50–59)',SF2:'Seniorinnen II (60–69)',SF3:'Seniorinnen III (70–76)',SF4:'Seniorinnen IV (ab 77)'};
+const KL_SHORT = {A:'Allgemeine Klasse',F:'Frauen',S1:'Senioren I',S2:'Senioren II',S3:'Senioren III',S4:'Senioren IV',SF1:'Seniorinnen I',SF2:'Seniorinnen II',SF3:'Seniorinnen III',SF4:'Seniorinnen IV'};
+/* Vorgabe für Zusammenlegungen, wenn eine Klasse zu wenige Starter hat (nur Männer zu Männern, Frauen zu Frauen) */
+const KL_MERGE_DEF = {S4:'S3',S3:'S2',S2:'S1',S1:'A',A:'',SF4:'SF3',SF3:'SF2',SF2:'SF1',SF1:'F',F:''};
+const KL_MERGE_ORDER = ['S4','SF4','S3','SF3','S2','SF2','S1','SF1','A','F'];
+const KL_URK_DEF = {A:'Allgemeinen Klasse',F:'Klasse Frauen',S1:'Klasse Senioren I',S2:'Klasse Senioren II',S3:'Klasse Senioren III',S4:'Klasse Senioren IV',SF1:'Klasse Seniorinnen I',SF2:'Klasse Seniorinnen II',SF3:'Klasse Seniorinnen III',SF4:'Klasse Seniorinnen IV'};
 const MONATE = ['Jänner','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
 const TAGE = ['Sonntag','Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag'];
 
 /* ---------------- Speicher ---------------- */
 const LS_DB = 'sgkp_db_v1', LS_LOCAL = 'sgkp_local_v1';
-let DB = {recs:{}, dirty:{}, seq:0};
+let DB = {recs:{}, dirty:{}, seq:0}; let DB_REV = 0;
 let LOCAL = {dev:'', devName:'', station:'', cur:'', view:'bewerbe'};
 function lsGet(k){ try{ return JSON.parse(localStorage.getItem(k)||'null'); }catch(e){ return null; } }
 function lsSet(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); return true; }catch(e){ toast('Speichern im Browser nicht möglich: '+e.message); return false; } }
@@ -35,7 +39,7 @@ window.addEventListener('beforeunload', saveDBnow);
 document.addEventListener('visibilitychange', ()=>{ if(document.hidden) saveDBnow(); });
 
 const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2,7);
-function put(rec){ rec.u = Date.now(); rec.dev = LOCAL.dev; DB.recs[rec.id] = rec; DB.dirty[rec.id] = 1; saveDB(); syncSoon(); return rec; }
+function put(rec){ DB_REV++; rec.u = Date.now(); rec.dev = LOCAL.dev; DB.recs[rec.id] = rec; DB.dirty[rec.id] = 1; saveDB(); syncSoon(); return rec; }
 function delRec(id){ const r = DB.recs[id]; if(r){ r.del = 1; put(r); } }
 const get = id => { const r = DB.recs[id]; return r && !r.del ? r : null; };
 const all = t => Object.values(DB.recs).filter(r => r.t === t && !r.del);
@@ -76,6 +80,10 @@ const filled = a => (a||[]).filter(v=>v!==null && v!=='' && v!==undefined).lengt
 function klFromCompsign(k){
   k = norm(k);
   if(!k) return '';
+  if(/seniorin(nen)?\s*(iv|4)\b/.test(k)) return 'SF4';
+  if(/seniorin(nen)?\s*(iii|3)\b/.test(k)) return 'SF3';
+  if(/seniorin(nen)?\s*(ii|2)\b/.test(k)) return 'SF2';
+  if(/seniorin(nen)?\s*(i|1)\b/.test(k)) return 'SF1';
   if(/frau|dame/.test(k)) return 'F';
   if(/senior(en)?\s*(iv|4)\b|s4/.test(k)) return 'S4';
   if(/senior(en)?\s*(iii|3)\b|s3/.test(k)) return 'S3';
@@ -85,11 +93,12 @@ function klFromCompsign(k){
   return '';
 }
 function klFromAge(jg, gs, iso, geb){
-  if(gs === 'w') return 'F';
-  const y = +yearOf(iso) || new Date().getFullYear(); jg = +jg; if(!jg) return '';
+  const y = +yearOf(iso) || new Date().getFullYear(); jg = +jg;
+  if(!jg) return gs === 'w' ? 'F' : '';
   let a = y - jg;
   if(geb && stich() !== 'jahr' && iso && geb.slice(5) > iso.slice(5)) a--;
-  if(a >= 77) return 'S4'; if(a >= 70) return 'S3'; if(a >= 60) return 'S2'; if(a >= 50) return 'S1'; return 'A';
+  const w = gs === 'w' ? 'SF' : 'S';
+  if(a >= 77) return w+'4'; if(a >= 70) return w+'3'; if(a >= 60) return w+'2'; if(a >= 50) return w+'1'; return gs === 'w' ? 'F' : 'A';
 }
 /* ---------------- Mitglieder ---------------- */
 let MEMC = null, MEMU = -1;
@@ -145,6 +154,24 @@ function autoKl(s, m){
   return klFromCompsign(s.klCS) || 'A';
 }
 function klOf(s, m){ return s.klMan && s.kl ? s.kl : autoKl(s, m || get(s.mid)); }
+/* ---------------- Zusammenlegen von Klassen ---------------- */
+function klMin(){ const st = get('settings'); return st && st.klMin != null ? +st.klMin : 3; }
+function klMergeDef(k){ const st = get('settings'); const d = st && st.klMerge || {}; return k in d ? d[k] : (KL_MERGE_DEF[k]||''); }
+/* counts: {Klasse: Anzahl}, over: {Klasse: Ziel oder '-'} → {Klasse: Wertungsklasse} */
+function klMapFrom(counts, over){
+  const c = Object.assign({}, counts), map = {}, min = klMin(); KL.forEach(k => map[k] = k);
+  if(min > 1) KL_MERGE_ORDER.forEach(k => { const n = c[k]||0; if(!n || n >= min) return;
+    const o = over && over[k]; const t = o === '-' ? '' : (o || klMergeDef(k)); if(!t || t === k) return;
+    map[k] = t; c[t] = (c[t]||0) + n; c[k] = 0; });
+  const fin = k => { let x = k, g = 0; while(map[x] !== x && g++ < 12) x = map[x]; return x; };
+  const out = {}; KL.forEach(k => out[k] = fin(k)); return out;
+}
+function klCounts(m){ const c = {}; shootersOf(m.id).filter(s => !s.ak).forEach(s => { const k = klOf(s,m); c[k] = (c[k]||0)+1; }); return c; }
+let _kmC = {};
+function klMap(m){ const key = m.id + '|' + (DB_REV||0); if(_kmC.key !== key){ _kmC = {key, map:klMapFrom(klCounts(m), m.merge)}; } return _kmC.map; }
+function wKl(s, m){ m = m || get(s.mid); const k = klOf(s,m); return klMap(m)[k] || k; }
+function klMergedInto(m, kl){ const mp = klMap(m); return KL.filter(k => k !== kl && mp[k] === kl && (klCounts(m)[k]||0)); }
+function klTitle(m, kl){ const inc = klMergedInto(m, kl); return KL_SHORT[kl] + (inc.length ? ' (inkl. ' + inc.map(k=>KL_SHORT[k]).join(', ') + ')' : ''); }
 
 /* ---------------- Squads ---------------- */
 function sqKey(s){ return (isoFromDe(s.sqDatum)||'9999') + ' ' + (s.sqStart||'99:99') + ' ' + (s.squad||''); }
@@ -189,13 +216,13 @@ function cmpEval(a,b){
   return coll.compare(a.s.nach+' '+a.s.vor, b.s.nach+' '+b.s.vor);
 }
 function ranking(m, kl){
-  const list = shootersOf(m.id).filter(s => !s.ak && !s.status).map(s => Object.assign(evalShooter(s,m), {kl: klOf(s,m)}))
+  const list = shootersOf(m.id).filter(s => !s.ak && !s.status).map(s => Object.assign(evalShooter(s,m), {kl: wKl(s,m)}))
     .filter(e => e.best && (!kl || e.kl === kl)).sort(cmpEval);
   list.forEach((e,i) => e.rank = i+1);
   return list;
 }
 const STATUS = {DQ:'disqualifiziert', DNF:'aufgegeben'};
-function outList(m, kl){ return shootersOf(m.id).filter(s => !s.ak && s.status && (!kl || klOf(s,m) === kl)).map(s => Object.assign(evalShooter(s,m), {kl: klOf(s,m), rank: s.status, out: true}))
+function outList(m, kl){ return shootersOf(m.id).filter(s => !s.ak && s.status && (!kl || wKl(s,m) === kl)).map(s => Object.assign(evalShooter(s,m), {kl: klOf(s,m), rank: s.status, out: true}))
   .sort((a,b)=> a.s.status.localeCompare(b.s.status) || coll.compare(a.s.nach+a.s.vor, b.s.nach+b.s.vor)); }
 function rankingFull(m, kl){ return ranking(m, kl).concat(outList(m, kl)); }
 function tiedTotals(m){ const c={}; shootersOf(m.id).filter(s=>!s.ak && !s.status).forEach(s=>{ const e=evalShooter(s,m); if(e.best) c[e.tot]=(c[e.tot]||0)+1; }); return c; }
@@ -226,7 +253,7 @@ async function doSync(manual){
     let changed = 0;
     (j.records||[]).forEach(r => {
       const l = DB.recs[r.id];
-      if(!l || r.u > l.u || (r.u === l.u && String(r.dev) > String(l.dev))){ DB.recs[r.id] = r; delete DB.dirty[r.id]; changed++; }
+      if(!l || r.u > l.u || (r.u === l.u && String(r.dev) > String(l.dev))){ DB.recs[r.id] = r; delete DB.dirty[r.id]; changed++; DB_REV++; }
     });
     DB.seq = j.seq || DB.seq; stationInfo = j.info || stationInfo; lastSyncOk = Date.now();
     saveDBnow(); setSync('on');
@@ -629,10 +656,10 @@ function focusNextShot(inp){
 }
 function openShooter(id){
   const s = get(id); const m = get(s.mid); const ev = evalShooter(s,m);
-  const rk = ranking(m, klOf(s,m)).find(e=>e.s.id===id);
+  const rk = ranking(m, wKl(s,m)).find(e=>e.s.id===id);
   openModal(`<div class="modal"><div class="box" data-shooter="${id}">
    <div class="row"><h2 class="grow">${esc(s.nach)} ${esc(s.vor)} <span class="badge">${klOf(s,m)}</span></h2><div style="font-size:26px;font-weight:800;color:var(--navy)" data-tot="${id}">${ev.best?ev.tot:'–'}</div></div>
-   <p class="mut">${esc(s.verein)} · ${esc(sqLabel(s))}${s.halle?' · Halle '+esc(s.halle):''}${s.stand?' · Stand '+esc(s.stand):''}${rk?` · derzeit ${rk.rank}. Rang in ${klOf(s,m)}`:''}${s.email?' · '+esc(s.email):''}</p>
+   <p class="mut">${esc(s.verein)} · ${esc(sqLabel(s))}${s.halle?' · Halle '+esc(s.halle):''}${s.stand?' · Stand '+esc(s.stand):''}${rk?` · derzeit ${rk.rank}. Rang in ${wKl(s,m)}`:''}${s.email?' · '+esc(s.email):''}</p>
    <div class="row"><h3 class="grow" style="margin:0">Einzelschüsse</h3><span class="mut">Ringe 0–10 je Schuss · nach jedem Schuss springt die Eingabe weiter (bei „1“ erst nach der nächsten Ziffer bzw. Enter)</span></div>
    <div class="card" style="padding:6px;overflow-x:auto">${shotTable(s,m)}</div>
    <details><summary style="cursor:pointer;font-weight:600;color:var(--navy);margin:6px 0">Stammdaten bearbeiten</summary>${shooterForm(s,m)}</details>
@@ -642,6 +669,17 @@ function openShooter(id){
 
 /* ---------------- Ansicht: Ergebnisse ---------------- */
 let erTab = 'G';
+function mergeBox(m){
+  const c = klCounts(m), min = klMin(), mp = klMap(m); if(min < 2) return '';
+  const small = KL.filter(k => c[k] && c[k] < min); if(!small.length) return '';
+  const fam = k => /^(S\d|A)$/.test(k) ? ['A','S1','S2','S3','S4'] : ['F','SF1','SF2','SF3','SF4'];
+  const rows = small.map(k => { const cur = (m.merge||{})[k] || ''; const def = klMergeDef(k);
+    const opts = `<option value="" ${cur===''?'selected':''}>Vorgabe: ${def?'mit '+KL_SHORT[def]:'eigene Klasse'}</option><option value="-" ${cur==='-'?'selected':''}>eigene Klasse behalten</option>` +
+      fam(k).concat(KL.filter(x=>!fam(k).includes(x))).filter(x => x !== k).map(x => `<option value="${x}" ${cur===x?'selected':''}>mit ${KL_SHORT[x]} zusammenlegen${fam(k).includes(x)?'':' (andere Gruppe)'}</option>`).join('');
+    return `<tr><td><b>${KL_SHORT[k]}</b></td><td class="c">${c[k]}</td><td><select data-act="setMerge" data-k="${k}">${opts}</select></td><td>${mp[k]!==k?`→ gewertet in <b>${KL_SHORT[mp[k]]}</b>`:'eigene Wertung'}</td></tr>`; }).join('');
+  return `<div class="card" style="background:#fffbe8;border-color:#e8d48a;margin:6px 0"><b>Klassen mit weniger als ${min} Startern</b> (Mindestanzahl unter „Abgleich &amp; Einstellungen“)
+    <table class="t" style="margin-top:6px"><tr><th>Klasse</th><th class="c">Starter</th><th>Zusammenlegen</th><th>Ergebnis</th></tr>${rows}</table></div>`;
+}
 function vErgebnisse(m){
   const P = PROG[m.prog]; const dg = m.maxDg||2; const ties = tiedTotals(m);
   const avail = KL.filter(k => ranking(m,k).length);
@@ -650,6 +688,7 @@ function vErgebnisse(m){
   return `<div class="card"><div class="row"><h2 class="grow">Ergebnisse – ${P.name}</h2>
     <button class="btn" data-act="printErg">Ergebnislisten drucken…</button></div>
   <div class="row" style="margin:6px 0 10px">${['G',...KL].map(k=>`<button class="btn sm ${erTab===k?'':'sec'}" data-act="erTab" data-k="${k}" ${k!=='G'&&!avail.includes(k)?'disabled':''}>${k==='G'?'Gesamt':k} (${(k==='G'?ranking(m):ranking(m,k)).length})</button>`).join('')}</div>
+  ${mergeBox(m)}
   ${missing?`<p class="mut">${missing} Teilnehmer ohne Ergebnis werden nicht gereiht.</p>`:''}
   <div class="scroll"><table class="t"><tr><th class="c">Rang</th><th>Name</th><th>Vorname</th><th>Verein</th><th class="c">Klasse</th>${Array.from({length:dg},()=>`<th class="n">${P.pT}</th><th class="n">${P.dT}</th>`).join('')}<th>Max</th></tr>
   ${list.map(e => `<tr ${e.out?'style="color:#a11"':''}><td class="c"><b>${e.rank}</b></td><td><span class="link" data-act="openShooter" data-id="${e.s.id}">${esc(e.s.nach)}</span></td><td>${esc(e.s.vor)}</td><td>${esc(clubShort(e.s.verein))}</td><td class="c">${e.kl}</td>
@@ -665,7 +704,7 @@ function vUrkunden(m){
   const s0 = settings();
   if(!ukSel || ukSel._m !== m.id){ ukSel = {_m:m.id, kl:{}, x:{}}; KL.forEach(k=>ukSel.kl[k]=true); }
   const blocks = KL.map(k => { const r = ranking(m,k).slice(0,6); if(!r.length) return '';
-    return `<div class="card"><div class="row"><label class="chk grow"><input type="checkbox" data-act="ukKl" data-k="${k}" ${ukSel.kl[k]?'checked':''}><h3 style="margin:0">${KL_NAME[k]}</h3></label><span class="mut">Urkundentext: „…Bewerb der ${esc(s0.urk[k])}“</span></div>
+    return `<div class="card"><div class="row"><label class="chk grow"><input type="checkbox" data-act="ukKl" data-k="${k}" ${ukSel.kl[k]?'checked':''}><h3 style="margin:0">${esc(klTitle(m,k))}</h3></label><span class="mut">Urkundentext: „…Bewerb der ${esc(s0.urk[k])}“</span></div>
     <table class="t">${r.map(e=>{ const on = ukSel.x[e.s.id] != null ? ukSel.x[e.s.id] : e.rank <= ukN; return `<tr><td style="width:40px"><input type="checkbox" data-act="ukX" data-id="${e.s.id}" ${on?'checked':''} style="width:20px;height:20px"></td><td class="c" style="width:50px"><b>${e.rank}.</b></td><td>${esc(e.s.nach)} ${esc(e.s.vor)}</td><td>${esc(clubShort(e.s.verein))}</td><td class="n"><b>${e.tot}</b> Ringe</td></tr>`; }).join('')}</table></div>`; }).join('');
   return `<div class="card"><div class="row"><h2 class="grow">Urkunden</h2>
     <label class="f">Plätze je Klasse<select data-act="ukN">${[1,2,3,4,5,6].map(n=>`<option ${n===ukN?'selected':''}>${n}</option>`).join('')}</select></label>
@@ -725,7 +764,10 @@ function jwData(){
   });
   const full = !!sel.full; const view = sel.view || 'kl';
   let pl = Object.values(people); if(full) pl = pl.filter(p => p.full);
-  return {years, ms, cols, people:pl, all:Object.values(people).length, sel, nP, cnt, full, view, ex};
+  const kc = {}; pl.forEach(p => kc[p.kl] = (kc[p.kl]||0)+1); const kmap = klMapFrom(kc, sel.merge);
+  pl.forEach(p => p.klW = kmap[p.kl] || p.kl);
+  const jwTitle = kl => kl==='G' ? 'Gesamtwertung' : KL_SHORT[kl] + (()=>{ const inc = KL.filter(k=>k!==kl && kmap[k]===kl && kc[k]); return inc.length ? ' (inkl. '+inc.map(k=>KL_SHORT[k]).join(', ')+')' : ''; })();
+  return {years, ms, cols, people:pl, all:Object.values(people).length, sel, nP, cnt, full, view, ex, jwTitle};
 }
 function jwHead(d){
   const r1 = d.ms.map(m=>{ const n = d.cols.filter(c=>c.m.id===m.id).length; return `<th class="c jm" colspan="${n}" title="${esc(m.name)}">${deDate(m.datum).slice(0,6)}<br><span class="mut">${PROG[m.prog].name}${d.nP[m.prog]?'':' (zählt nicht)'}</span></th>`; }).join('');
@@ -734,7 +776,7 @@ function jwHead(d){
 }
 function jwRule(d){ const l = Object.keys(PROG).filter(k=>d.nP[k]>0).map(k=>`${PROG[k].name}: beste ${d.nP[k]}`); return l.length ? l.join(' · ') : 'kein Bewerb gewählt'; }
 function jwRank(people, kl){
-  const l = people.filter(p => (kl === 'G' || p.kl === kl) && p.sel.length).sort((a,b)=> b.sum-a.sum || coll.compare(a.nach,b.nach) || coll.compare(a.vor,b.vor));
+  const l = people.filter(p => (kl === 'G' || (p.klW||p.kl) === kl) && p.sel.length).sort((a,b)=> b.sum-a.sum || coll.compare(a.nach,b.nach) || coll.compare(a.vor,b.vor));
   l.forEach((p,i)=>p.rank = (i && l[i-1].sum === p.sum) ? l[i-1].rank : i+1); return l;
 }
 function cmpArr(a,b){ for(let i=0;i<Math.max(a.length,b.length);i++){ if((b[i]||0)!==(a[i]||0)) return (b[i]||0)-(a[i]||0); } return 0; }
@@ -742,9 +784,9 @@ function vJahr(){
   const d = jwData();
   const hh = jwHead(d);
   const head = `<tr><th class="c" rowspan="2">Rang</th><th rowspan="2">Name</th><th rowspan="2">Vorname</th><th rowspan="2">Klasse</th>${hh.r1}<th class="c" rowspan="2">gezählt</th><th class="n" rowspan="2">Summe</th></tr><tr>${hh.r2}</tr>`;
-  const blocks = (d.view==='ges' ? ['G'] : d.view==='beide' ? ['G',...KL] : KL).map(kl => { const l = jwRank(d.people, kl); const noSel = d.people.filter(p=>(kl==='G'||p.kl===kl) && !p.sel.length);
+  const blocks = (d.view==='ges' ? ['G'] : d.view==='beide' ? ['G',...KL] : KL).map(kl => { const l = jwRank(d.people, kl); const noSel = d.people.filter(p=>(kl==='G'||(p.klW||p.kl)===kl) && !p.sel.length);
     if(!l.length && !noSel.length) return '';
-    return `<div class="card"><h3>${kl==='G'?'Gesamtwertung':KL_NAME[kl]}</h3><div class="scroll"><table class="t jwt">${head}
+    return `<div class="card"><h3>${esc(d.jwTitle(kl))}</h3><div class="scroll"><table class="t jwt">${head}
     ${l.concat(noSel).map((p,ri)=>`<tr class="${ri%2?'zb':''}"><td class="c"><b>${p.rank&&p.sel.length?p.rank:''}</b></td><td>${esc(p.nach)}</td><td>${esc(p.vor)}</td>
       <td><select data-act="jwKl" data-k="${esc(p.k)}">${KL.map(k=>`<option ${k===p.kl?'selected':''}>${k}</option>`).join('')}</select></td>
       ${d.cols.map(c=>{ const v = p.res[c.key]; const cl = (c.dg===1?'ys ':'') + (c.dg>1?'y2 ':''); return v==null?`<td class="yc none ${cl}">–</td>`:`<td class="yc ${cl}${p.sel.includes(c.key)?'sel':''}" data-act="jwT" data-k="${esc(p.k)}" data-m="${c.key}">${v}</td>`; }).join('')}
@@ -810,7 +852,7 @@ function vVerteiler(m){
    <p class="mut">Das Passwort bleibt nur am SGKP-PC (Datei SGKP-Daten\\mail.json) und wird nicht an Tablets übertragen. Bei Gmail/Outlook.com ein „App-Passwort“ verwenden.</p>`}</div>`;
 }
 function mailFor(s, m){
-  const P = PROG[m.prog]; const ev = evalShooter(s,m); const kl = klOf(s,m);
+  const P = PROG[m.prog]; const ev = evalShooter(s,m); const kl = wKl(s,m);
   const rk = ranking(m, kl), rg = ranking(m); const myK = rk.find(e=>e.s.id===s.id), myG = rg.find(e=>e.s.id===s.id);
   const td = 'style="padding:3px 6px;border-bottom:1px solid #ddd"', th = 'style="padding:4px 6px;background:#26246e;color:#fff;text-align:left"';
   const ser = ev.dgs.map(d=>`<tr><td ${td}>${d.dg}. Start</td><td ${td}>${P.pT}: ${d.ps.join(' · ')} = <b>${d.p}</b></td><td ${td}>${P.dT}: ${d.ds.join(' · ')} = <b>${d.d}</b></td><td ${td}><b>${d.tot}</b>${ev.best && ev.best.dg===d.dg && ev.dgs.length>1?' ★':''}</td></tr>`).join('');
@@ -820,13 +862,13 @@ function mailFor(s, m){
    <h2 style="color:#26246e;margin:0">${esc(m.name)}</h2><div style="color:#555">${longDate(m.datum,true)} · ${P.name}</div>
    <p>Hallo ${esc(s.vor)},</p><p>${esc(vt.intro).replace(/\n/g,'<br>')}</p>${head}
    ${ser?`<table style="border-collapse:collapse;font-size:13px">${ser}</table>`:''}
-   <h3 style="color:#26246e">${esc(KL_NAME[kl])}</h3>${tbl(rankingFull(m,kl), s.id)}
+   <h3 style="color:#26246e">${esc(klTitle(m,kl))}</h3>${tbl(rankingFull(m,kl), s.id)}
    <h3 style="color:#26246e">Gesamtwertung</h3>${tbl(rankingFull(m), s.id)}
    <p style="color:#777;font-size:11px">Irrtum vorbehalten. SSV Kellerberg · 1230 Wien Halauskagasse 1/1 · www.ssv-kellerberg.at</p></div>`;
   const text = `Hallo ${s.vor},\n\n${vt.intro}\n\n${m.name} – ${longDate(m.datum,true)} – ${P.name}\n` +
     (s.status ? `Status: ${s.status}\n` : `Dein Ergebnis: ${ev.best?ev.tot:'-'} Ringe${myK?`, ${myK.rank}. Rang in Klasse ${kl}`:''}${myG?`, ${myG.rank}. Rang gesamt`:''}\n`) +
     ev.dgs.map(d=>`${d.dg}. Start: ${P.pT} ${d.ps.join('/')} = ${d.p}, ${P.dT} ${d.ds.join('/')} = ${d.d}, gesamt ${d.tot}`).join('\n') +
-    `\n\n${KL_NAME[kl]}:\n` + rankingFull(m,kl).map(e=>`${e.rank}. ${e.s.nach} ${e.s.vor} (${clubShort(e.s.verein)}) ${e.out?e.s.status:e.tot}`).join('\n') +
+    `\n\n${klTitle(m,kl)}:\n` + rankingFull(m,kl).map(e=>`${e.rank}. ${e.s.nach} ${e.s.vor} (${clubShort(e.s.verein)}) ${e.out?e.s.status:e.tot}`).join('\n') +
     `\n\nGesamtwertung:\n` + rankingFull(m).map(e=>`${e.rank}. ${e.s.nach} ${e.s.vor} (${clubShort(e.s.verein)}) ${e.kl} ${e.out?e.s.status:e.tot}`).join('\n') + '\n\nIrrtum vorbehalten.\nSSV Kellerberg';
   return {html, text};
 }
@@ -890,11 +932,19 @@ function vAbgleich(){
    ${get('members')?`<span class="mut">Stand ${new Date(get('members').u).toLocaleDateString('de-AT')}</span>`:''}</div>
    <label class="f" style="margin-top:8px;max-width:420px">Alter für die Klasse<select data-act="setStichtag"><option value="jahr" ${stich()==='jahr'?'selected':''}>ÖSB: Alter, das im Kalenderjahr erreicht wird (gilt das ganze Jahr)</option><option value="erster" ${stich()==='erster'?'selected':''}>Alter am ersten Bewerb des Jahres</option><option value="tag" ${stich()==='tag'?'selected':''}>Alter am jeweiligen Bewerbstag</option></select></label>
    <label class="f" style="margin-top:8px;max-width:420px">Reihung bei Ringgleichheit<select data-act="setTie"><option value="serie" ${tieMode()==='serie'?'selected':''}>Serie für Serie ab der letzten 20"-Serie (wie die bisherigen Ergebnislisten)</option><option value="oesb" ${tieMode()==='oesb'?'selected':''}>ÖSB 8.2.1: Summe der beiden letzten 20"-Serien, dann die beiden davor</option></select></label>
-   <p class="mut">Gespeichert werden nur Mitgliedsnummer, Name, Geschlecht und Geburtsdatum (keine E-Mail, kein Telefon). Damit wird die Klasse nach ÖSB-Regelwerk automatisch bestimmt (Alter im Kalenderjahr, gilt das ganze Jahr): A bis 49, S1 50–59, S2 60–69, S3 70–76, S4 ab 77, Frauen F. Die Jahreswertung erkennt so auch die Vereinsmitglieder. Wer freiwillig in einer anderen Klasse startet, wird in der Teilnehmerliste von Hand umgestellt.</p></div>
+   <h3 style="margin-top:14px">Klassen zusammenlegen</h3>
+   <div class="row"><label class="f">Mindestanzahl Starter je Klasse<input type="number" min="0" max="20" data-act="setKlMin" value="${klMin()}" style="width:110px"></label>
+    <p class="mut grow" style="margin:14px 0 0">Hat eine Klasse in einem Bewerb weniger Starter, wird sie mit der gewählten Klasse gemeinsam gewertet (Ergebnislisten, Urkunden, Verteiler, Jahreswertung). 0 oder 1 = nie zusammenlegen. Im Reiter „Ergebnisse“ lässt sich das je Bewerb ändern.</p></div>
+   <table class="t" style="max-width:720px;margin-top:6px"><tr><th>Klasse</th><th>bei zu wenigen Startern zusammenlegen mit</th></tr>
+   ${KL_MERGE_ORDER.map(k => `<tr><td><b>${k}</b> – ${KL_SHORT[k]}</td><td><select data-act="setKlMerge" data-k="${k}"><option value="" ${klMergeDef(k)===''?'selected':''}>nicht zusammenlegen</option>${KL.filter(x=>x!==k).map(x=>`<option value="${x}" ${klMergeDef(k)===x?'selected':''}>${x} – ${KL_SHORT[x]}</option>`).join('')}</select></td></tr>`).join('')}</table>
+   <p class="mut">Gespeichert werden nur Mitgliedsnummer, Name, Geschlecht und Geburtsdatum (keine E-Mail, kein Telefon). Damit wird die Klasse nach ÖSB-Regelwerk automatisch bestimmt (Alter im Kalenderjahr, gilt das ganze Jahr): Männer: A bis 49, S1 50–59, S2 60–69, S3 70–76, S4 ab 77; Frauen: F bis 49, SF1 50–59, SF2 60–69, SF3 70–76, SF4 ab 77 (Seniorinnen I–IV). Die Jahreswertung erkennt so auch die Vereinsmitglieder. Wer freiwillig in einer anderen Klasse startet, wird in der Teilnehmerliste von Hand umgestellt.</p></div>
   <div class="card"><h2>Datensicherung</h2><div class="row">
    <button class="btn sec" data-act="export">Alle Daten exportieren (.json)</button>
+   <button class="btn sec" data-act="exportXlsx">Alle Tabellen als Excel (.xlsx)</button>
+   <label class="f" style="margin:0">CSV-Tabelle<select id="csvTab"><option value="*">alle Tabellen (je eine Datei)</option>${EXPORT_TABS.map(t=>`<option>${t}</option>`).join('')}</select></label>
+   <button class="btn sec" data-act="exportCsv">Als CSV exportieren</button>
    <label class="btn sec" style="display:inline-flex;align-items:center">Daten importieren / zusammenführen<input type="file" accept=".json" data-act="importJson" style="display:none"></label></div>
-   <p class="mut">Beim Import gewinnt bei jedem Eintrag der neuere Stand – es wird nichts blind überschrieben.</p></div>
+   <p class="mut">Beim Import gewinnt bei jedem Eintrag der neuere Stand – es wird nichts blind überschrieben. Die Excel- bzw. CSV-Dateien enthalten die Tabellen Bewerbe, Teilnehmer, Ergebnisse, Einzelschüsse, Mitglieder und Jahreswertung (Jahr und Auswahl wie im Reiter „Jahreswertung“); CSV mit Strichpunkt getrennt, öffnet direkt in Excel. Zum Wiedereinlesen dient die .json-Datei.</p></div>
   <div class="card"><h2>Urkundentexte je Klasse</h2><p class="mut">Erscheint als „… Bewerb der <i>Text</i>“.</p>
    <div class="row">${KL.map(k=>`<label class="f">${k}<input data-act="setUrk" data-k="${k}" value="${esc(s0.urk[k])}" style="width:190px"></label>`).join('')}</div>
    <label class="f" style="margin-top:8px">Heimverein für die Jahreswertung (Suchmuster, | = oder)<input data-act="setHeim" value="${esc(s0.heim)}"></label></div>
@@ -904,6 +954,42 @@ function drawQR(){
   const el = $('#qr'); if(!el || !stationInfo || !stationInfo.urls || !stationInfo.urls[0] || typeof qrcode === 'undefined') return;
   try{ const q = qrcode(0,'M'); q.addData(stationInfo.urls[0]); q.make(); el.innerHTML = q.createSvgTag({cellSize:5, margin:2}); }catch(e){}
 }
+
+/* ---------------- Export als Tabellen ---------------- */
+const EXPORT_TABS = ['Bewerbe','Teilnehmer','Ergebnisse','Einzelschuesse','Mitglieder','Jahreswertung'];
+function exportTables(){
+  const ms = matches().slice().sort((a,b)=>a.datum.localeCompare(b.datum)); const T = {};
+  T.Bewerbe = [['Datum','Bewerb','Programm','Starts je Schütze','Jahreswertung','Kürzel','Kaliber','Wettkampfleiter','EDV-Auswertung','Kampfrichter','Teilnehmer','mit Ergebnis']]
+    .concat(ms.map(m => [deDate(m.datum), m.name, PROG[m.prog].name, m.maxDg||2, m.jw===false?'nein':'ja', m.kurz||'', m.kaliber||'', ((m.leiterF||'')+' '+(m.leiterN||'')).trim(), m.edv||'', String(m.richter||'').split('\n').filter(Boolean).join(', '), shootersOf(m.id).length, ranking(m).length]));
+  T.Teilnehmer = [['Datum','Bewerb','Nachname','Vorname','Verein','Klasse','Wertungsklasse','Mitglied-Nr','Startzeit','Halle','Stand','Starts','bezahlt','Status','außer Konkurrenz','E-Mail']];
+  T.Ergebnisse = [['Datum','Bewerb','Rang gesamt','Rang Klasse','Nachname','Vorname','Verein','Wertungsklasse','Start','zählt','150" S1','150" S2','150" S3','150" S4','150" S5','150" S6','150" Summe','20"/7" S1','20"/7" S2','20"/7" S3','20"/7" S4','20"/7" S5','20"/7" S6','20"/7" Summe','Gesamt','Max','Status']];
+  T.Einzelschuesse = [['Datum','Bewerb','Nachname','Vorname','Start','Teil','Serie','Schuss 1','Schuss 2','Schuss 3','Schuss 4','Schuss 5','Serie gesamt']];
+  ms.forEach(m => { const P = PROG[m.prog]; const rk = {}; ranking(m).forEach(e => rk[e.s.id] = e.rank); const rkk = {}; KL.forEach(k => ranking(m,k).forEach(e => rkk[e.s.id] = e.rank));
+    shootersOf(m.id).slice().sort((a,b)=>coll.compare(a.nach,b.nach)||coll.compare(a.vor,b.vor)).forEach(s => { const mm = memberOf(s);
+      T.Teilnehmer.push([deDate(m.datum), m.name, s.nach, s.vor, s.verein||'', klOf(s,m), wKl(s,m), mm&&mm.m?mm.m.nr:'', sqLabel(s), s.halle||'', s.stand||'', +s.starts||1, s.paid?'ja':'nein', s.status||'', s.ak?'ja':'', s.email||'']);
+      const ev = evalShooter(s,m);
+      ev.dgs.forEach(x => { const six = a => Array.from({length:6},(_,i)=> i < P.n && a[i] != null ? a[i] : '');
+        T.Ergebnisse.push([deDate(m.datum), m.name, rk[s.id]||'', rkk[s.id]||'', s.nach, s.vor, s.verein||'', wKl(s,m), x.dg, ev.best && ev.best.dg===x.dg ? 'ja' : '', ...six(x.ps), x.p, ...six(x.ds), x.d, x.tot, ev.best?ev.tot:'', s.status||'']);
+        const r = resultOf(s.id, x.dg) || {};
+        [['p','ps',P.pT],['d','dsh',P.dT]].forEach(([k,sk,lab]) => (r[k]||[]).forEach((v,i) => { if(v==null) return; const sh = (r[sk]||[])[i] || [];
+          T.Einzelschuesse.push([deDate(m.datum), m.name, s.nach, s.vor, x.dg, lab, i+1, ...[0,1,2,3,4].map(j=>sh[j]==null?'':sh[j]), v]); })); });
+    }); });
+  T.Mitglieder = [['Mitglied-Nr','Nachname','Vorname','Geschlecht','Jahrgang','Geburtsdatum']].concat(members().map(x => [x.nr||'', x.nach, x.vor, x.gs||'', x.jg||'', x.geb?deDate(x.geb):'']));
+  const d = jwData(); const l = jwRank(d.people,'G');
+  T.Jahreswertung = [['Jahr '+jw.year+' – '+jwRule(d)], ['Rang','Nachname','Vorname','Klasse','Wertungsklasse',...d.cols.map(c=>deDate(c.m.datum).slice(0,6)+' '+PROG[c.m.prog].name+' '+c.dg+'. Start'),'gezählt','Summe']]
+    .concat(l.map(p => [p.rank, p.nach, p.vor, p.kl, p.klW||p.kl, ...d.cols.map(c => p.res[c.key]==null ? '' : p.res[c.key] + (p.sel.includes(c.key)?' *':'')), p.sel.length, p.sum]));
+  return T;
+}
+function saveBlob(fn, data, mime){
+  if(window.Android){ let r = '';
+    if(typeof data === 'string' && Android.saveFile) r = Android.saveFile(fn, data);
+    else if(Android.saveFileB64) r = Android.saveFileB64(fn, data.b64);
+    toast(r ? 'Gespeichert unter: ' + r : 'Speichern fehlgeschlagen', 5000); return; }
+  const blob = typeof data === 'string' ? new Blob([data], {type:mime}) : new Blob([Uint8Array.from(atob(data.b64), c=>c.charCodeAt(0))], {type:mime});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fn; document.body.appendChild(a); a.click(); a.remove();
+}
+const stamp = () => new Date().toISOString().slice(0,16).replace(/[:T]/g,'-');
+function csvOf(rows){ return '\ufeff' + rows.map(r => r.map(v => { v = v == null ? '' : String(v); return /[;"\n\r]/.test(v) ? '"' + v.replace(/"/g,'""') + '"' : v; }).join(';')).join('\r\n'); }
 
 /* ---------------- Modal ---------------- */
 function openModal(html){ closeModal(); const d = document.createElement('div'); d.id='modalHost'; d.innerHTML = html; document.body.appendChild(d); }
@@ -941,7 +1027,7 @@ function ergListe(m, kl){
   const total = pages + (sigOwn ? 1 : 0); let out = '';
   const head = n => `${n===0?`<div class="el-band">SSVK Sportschützenverein Kellerberg<span class="z">ZVR: 554882883</span></div>
     <div class="el-sub"><span>Faustfeuerwaffen - Großkaliberbewerb 25m</span><span class="r">${longDate(m.datum,true)}</span></div>
-    <div class="el-prog">${P.name} ${esc(m.kurz||'')}</div>`:''}`;
+    <div class="el-prog">${P.name} ${esc(m.kurz||'')}${kl!=='G' && klMergedInto(m,kl).length ? ' – '+esc(klTitle(m,kl)) : ''}</div>`:''}`;
   const th = `<tr><th style="text-align:center">Rang</th><th>Name</th><th>Vorname</th><th>Verein</th><th class="c">Klasse</th>${Array.from({length:dg},()=>`<th class="n">${P.pT}</th><th class="n">${P.dT}</th>`).join('')}<th style="padding-left:3mm">Max</th></tr>`;
   const foot = n => `<div class="el-foot"><span>${longDate(m.datum,true)}</span><span class="r">Seite ${n+1} von ${total}</span></div>`;
   for(let p=0; p<pages; p++){
@@ -957,7 +1043,7 @@ function ergListe(m, kl){
 function printErgDialog(m){
   const avail = KL.filter(k=>ranking(m,k).length);
   openModal(`<div class="modal"><div class="box"><h2>Ergebnislisten drucken</h2>
-   <div class="row">${['G',...avail].map(k=>`<label class="chk"><input type="checkbox" class="pe" value="${k}" checked> ${k==='G'?'Gesamtliste':KL_NAME[k]}</label>`).join('')}</div>
+   <div class="row">${['G',...avail].map(k=>`<label class="chk"><input type="checkbox" class="pe" value="${k}" checked> ${k==='G'?'Gesamtliste':esc(klTitle(m,k))}</label>`).join('')}</div>
    <label class="chk" style="margin-top:10px"><input type="checkbox" id="peDeck" checked> vor jeder Liste Deckblatt und Funktionärsseite (wie in den Vorlagen)</label>
    <p class="mut">Tipp: Im Druckdialog „Als PDF speichern“ wählen, Ränder „Keine“, Kopf- und Fußzeilen aus.</p>
    <div class="row"><span class="grow"></span><button class="btn sec" data-act="closeModal">Abbrechen</button><button class="btn" data-act="doPrintErg">Drucken</button></div></div></div>`);
@@ -1012,12 +1098,12 @@ function jwPrint(){
     const PER = 38; for(let o=0; o<lAll.length; o+=PER){ const l = lAll.slice(o, o+PER); const last = o+PER >= lAll.length;
     out += pg(`<div class="el-band">SSVK Sportschützenverein Kellerberg<span class="z">ZVR: 554882883</span></div>
       <div class="el-sub"><span>Jahreswertung ${jw.year}</span><span class="r">${esc(jwRule(d))}</span></div>
-      <div class="el-prog">${kl==='G'?'Gesamtwertung':KL_NAME[kl]}</div>
+      <div class="el-prog">${esc(d.jwTitle(kl))}</div>
       <table class="el"><tr><th style="text-align:center" rowspan="2">Rang</th><th rowspan="2">Name</th><th rowspan="2">Vorname</th>${d.ms.map(m=>`<th class="c" style="text-align:center;font-size:7.5pt" colspan="${d.cols.filter(c=>c.m.id===m.id).length}">${deDate(m.datum).slice(0,6)} ${PROG[m.prog].name.slice(0,5)}.</th>`).join('')}<th class="c" rowspan="2">Anz.</th><th class="n" rowspan="2">Summe</th></tr>
       <tr>${d.cols.map(c=>`<th class="c" style="text-align:center;font-size:7pt">${c.dg}.</th>`).join('')}</tr>
       ${l.map((p,ri)=>`<tr style="${ri%2?'background:#ececec':''}"><td class="rk">${p.rank}</td><td>${esc(p.nach)}</td><td>${esc(p.vor)}</td>${d.cols.map(c=>{ const v=p.res[c.key]; const on = p.sel.includes(c.key); return `<td class="n" style="text-align:center;${on?'font-weight:700;background:#d9f2e2':'color:#888'}">${v==null?'':v}</td>`; }).join('')}<td class="c">${p.sel.length}</td><td class="n" style="font-weight:700;font-size:10.5pt">${p.sum}</td></tr>`).join('')}</table>
       ${last?`<p style="font-size:8pt;margin-top:3mm">Grün/fett = gewertetes Ergebnis; je Bewerb alle Starts. Gleiche Summe = gleicher Rang.</p><img class="sig" src="${IMG.sig}">`:''}
-      <div class="el-foot"><span>Stand ${new Date().toLocaleDateString('de-AT')}</span><span class="r">${kl==='G'?'Gesamtwertung':KL_NAME[kl]}${lAll.length>PER?` · Seite ${o/PER+1} von ${Math.ceil(lAll.length/PER)}`:''}</span></div>`); }
+      <div class="el-foot"><span>Stand ${new Date().toLocaleDateString('de-AT')}</span><span class="r">${esc(d.jwTitle(kl))}${lAll.length>PER?` · Seite ${o/PER+1} von ${Math.ceil(lAll.length/PER)}`:''}</span></div>`); }
   });
   return out;
 }
@@ -1122,6 +1208,11 @@ document.addEventListener('click', async ev => {
       LOCAL.station = $('#stUrl').value.trim().replace(/\/+$/,''); if(LOCAL.station && !/^https?:\/\//.test(LOCAL.station)) LOCAL.station = 'http://' + LOCAL.station;
       LOCAL.stationManual = !!LOCAL.station && LOCAL.station !== location.origin; LOCAL.devName = $('#devName').value.trim(); saveLocal(); await doSync(true); render(); break; }
     case 'syncNow': await doSync(true); render(); break;
+    case 'exportXlsx': { const T = exportTables(); const wb = XLSX.utils.book_new();
+      EXPORT_TABS.forEach(t => { const ws = XLSX.utils.aoa_to_sheet(T[t]); ws['!cols'] = (T[t][1]||T[t][0]).map(()=>({wch:14})); XLSX.utils.book_append_sheet(wb, ws, t); });
+      saveBlob('SGKP-Tabellen_' + stamp() + '.xlsx', {b64: XLSX.write(wb, {type:'base64', bookType:'xlsx'})}, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); break; }
+    case 'exportCsv': { const T = exportTables(); const w = $('#csvTab').value; const tabs = w === '*' ? EXPORT_TABS : [w];
+      tabs.forEach((t,i) => setTimeout(() => saveBlob('SGKP-' + t + '_' + stamp() + '.csv', csvOf(T[t]), 'text/csv;charset=utf-8'), i*400)); break; }
     case 'export': {
       const txt = JSON.stringify({app:'sgkp', v:VERSION, exported:new Date().toISOString(), recs:DB.recs}, null, 1);
       const fn = 'SGKP-Daten_' + new Date().toISOString().slice(0,16).replace(/[:T]/g,'-') + '.json';
@@ -1154,6 +1245,9 @@ document.addEventListener('change', async ev => {
     case 'setVerein': { const s0 = settings(); s0.vereine[el.dataset.v] = el.value.trim(); put(s0); break; }
     case 'setUrk': { const s0 = settings(); s0.urk[el.dataset.k] = el.value.trim() || KL_URK_DEF[el.dataset.k]; put(s0); break; }
     case 'setStichtag': { const s0 = settings(); s0.stichtag = el.value; put(s0); render(); break; }
+    case 'setMerge': { const mm = curMatch(); const mg = Object.assign({}, mm.merge||{}); if(el.value) mg[el.dataset.k] = el.value; else delete mg[el.dataset.k]; put(Object.assign({}, mm, {merge:mg})); render(); break; }
+    case 'setKlMin': { const s0 = settings(); s0.klMin = Math.max(0, Math.min(20, +el.value||0)); put(s0); render(); break; }
+    case 'setKlMerge': { const s0 = settings(); s0.klMerge = Object.assign({}, s0.klMerge||{}, {[el.dataset.k]: el.value}); put(s0); render(); break; }
     case 'setJw': { const mm = get(el.dataset.id); put(Object.assign({}, mm, {jw: el.checked})); toast(el.checked ? `„${mm.name}“ zählt zur Jahreswertung` : `„${mm.name}“ zählt nicht zur Jahreswertung`, 3000); render(); break; }
     case 'setTie': { const s0 = settings(); s0.tie = el.value; put(s0); render(); break; }
     case 'setHeim': { const s0 = settings(); s0.heim = el.value.trim() || 'kellerberg|ssvk'; put(s0); break; }
@@ -1195,7 +1289,7 @@ document.addEventListener('change', async ev => {
     case 'importJson': {
       const f = el.files[0]; if(!f) return;
       try{ const j = JSON.parse(await f.text()); let n = 0;
-        Object.values(j.recs||{}).forEach(r => { const l = DB.recs[r.id]; if(!l || r.u > l.u){ DB.recs[r.id] = r; DB.dirty[r.id] = 1; n++; } });
+        Object.values(j.recs||{}).forEach(r => { const l = DB.recs[r.id]; if(!l || r.u > l.u){ DB.recs[r.id] = r; DB.dirty[r.id] = 1; n++; DB_REV++; } });
         saveDBnow(); syncSoon(); render(); toast(n + ' Einträge übernommen'); }catch(e){ toast('Import fehlgeschlagen: ' + e.message); }
       el.value = ''; break; }
   }
