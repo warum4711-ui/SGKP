@@ -2541,7 +2541,7 @@ var qrcode = function() {
    Eine Datei, läuft offline im Browser. Abgleich über die
    SGKP-Station (Windows) im WLAN.
    ========================================================= */
-const VERSION = '1.1.8';
+const VERSION = '1.1.9';
 const PROG = {
   halb:  {name:'Halbprogramm', n:3, pT:'150"', dT:'20"', max:300, desc:'3×5 Schuss in 150 s + 3×5 Schuss in 20 s'},
   voll:  {name:'Vollprogramm', n:6, pT:'150"', dT:'20"', max:600, desc:'6×5 Schuss in 150 s + 6×5 Schuss in 20 s'},
@@ -2813,7 +2813,7 @@ function vBewerbe(){
   ${ms.length ? `<table class="t"><tr><th>Datum</th><th>Bewerb</th><th>Programm</th><th class="n">Teilnehmer</th><th class="n">mit Ergebnis</th><th class="c">Jahreswertung</th><th></th></tr>
   ${ms.map(m => { const sh = shootersOf(m.id); const n = sh.filter(s=>evalShooter(s,m).best).length; return `<tr ${m.id===LOCAL.cur?'style="background:#fff8dc"':''}>
     <td>${deDate(m.datum)}</td><td><span class="link" data-act="openMatch" data-id="${m.id}">${esc(m.name)}</span></td><td>${PROG[m.prog].name}</td>
-    <td class="n">${sh.length}</td><td class="n">${n}</td><td class="c">${m.jw===false?'nein':'ja'}</td>
+    <td class="n">${sh.length}</td><td class="n">${n}</td><td class="c"><label class="chk jwchk" title="zählt zur Jahreswertung"><input type="checkbox" data-act="setJw" data-id="${m.id}" ${m.jw===false?'':'checked'}> ${m.jw===false?'nein':'ja'}</label></td>
     <td class="n"><button class="btn sm sec" data-act="editMatch" data-id="${m.id}">Bearbeiten</button> <button class="btn sm" data-act="openMatch" data-id="${m.id}">Öffnen</button></td></tr>`; }).join('')}</table>`
   : `<div class="empty">Noch kein Bewerb angelegt. Am schnellsten: „Neuer Bewerb aus Compsign-Datei“ und die Datei „Bewerbs-Anmeldungen.xlsx“ wählen.</div>`}
   </div>`;
@@ -3227,6 +3227,7 @@ function jwData(){
   const years = [...new Set(matches().map(m=>yearOf(m.datum)).filter(Boolean))].sort().reverse();
   if(!jw.year || !years.includes(jw.year)) jw.year = years[0] || String(new Date().getFullYear());
   const msY = matches().filter(m => yearOf(m.datum) === jw.year && m.jw !== false);
+  const ex = matches().filter(m => yearOf(m.datum) === jw.year && m.jw === false);
   const cnt = {}; Object.keys(PROG).forEach(k => cnt[k] = msY.filter(m=>m.prog===k).length);
   const selId = 'y_'+jw.year; const sel = get(selId) || {id:selId, t:'yearsel', sel:{}, kl:{}, n:null};
   if(!sel.sel) sel.sel = {}; if(!sel.kl) sel.kl = {};
@@ -3259,7 +3260,7 @@ function jwData(){
   });
   const full = !!sel.full; const view = sel.view || 'kl';
   let pl = Object.values(people); if(full) pl = pl.filter(p => p.full);
-  return {years, ms, cols, people:pl, all:Object.values(people).length, sel, nP, cnt, full, view};
+  return {years, ms, cols, people:pl, all:Object.values(people).length, sel, nP, cnt, full, view, ex};
 }
 function jwHead(d){
   const r1 = d.ms.map(m=>{ const n = d.cols.filter(c=>c.m.id===m.id).length; return `<th class="c jm" colspan="${n}" title="${esc(m.name)}">${deDate(m.datum).slice(0,6)}<br><span class="mut">${PROG[m.prog].name}${d.nP[m.prog]?'':' (zählt nicht)'}</span></th>`; }).join('');
@@ -3293,7 +3294,7 @@ function vJahr(){
    <button class="btn" data-act="printJw">Jahreswertung drucken</button></div>
    <div class="jwsel"><label class="f">Jahr<select data-act="jwYear">${(d.years.length?d.years:[jw.year]).map(y=>`<option ${y===jw.year?'selected':''}>${y}</option>`).join('')}</select></label>
    <table class="jwp"><tr><th>Bewerb</th><th></th><th>gezählte Ergebnisse</th></tr>${progRows}</table></div>
-   <p class="mut">Gezählt werden je Bewerbsart die besten Ergebnisse laut Auswahl (${esc(jwRule(d))}); die Summe ergibt die Jahreswertung. „nur vollständige Wertungen“ zeigt nur Schützen, die von jeder Bewerbsart genug Ergebnisse haben${d.full?` (${d.people.length} von ${d.all})`:''}. Gleiche Summe = gleicher Rang. Grün = zählt. Ein Tipp auf ein Ergebnis nimmt es dazu oder heraus; ↺ setzt wieder auf die automatische Auswahl. Die Klasse ist die aus dem ersten Bewerb des Jahres und lässt sich hier ändern.</p></div>
+   <p class="mut">Gezählt werden je Bewerbsart die besten Ergebnisse laut Auswahl (${esc(jwRule(d))}); die Summe ergibt die Jahreswertung. „nur vollständige Wertungen“ zeigt nur Schützen, die von jeder Bewerbsart genug Ergebnisse haben${d.full?` (${d.people.length} von ${d.all})`:''}. Gleiche Summe = gleicher Rang. Grün = zählt. Ein Tipp auf ein Ergebnis nimmt es dazu oder heraus; ↺ setzt wieder auf die automatische Auswahl. Die Klasse ist die aus dem ersten Bewerb des Jahres und lässt sich hier ändern.${d.ex.length?` <b>Nicht in der Jahreswertung</b> (unter „Bewerbe“ umstellbar): ${d.ex.map(m=>esc(deDate(m.datum).slice(0,6)+' '+m.name)).join(', ')}.`:''}</p></div>
    ${blocks || '<div class="card empty">Für diese Auswahl gibt es noch keine Ergebnisse.</div>'}`;
 }
 function jwSave(fn){ const d = jwData(); const s = JSON.parse(JSON.stringify(d.sel)); fn(s, d); put(s); render(); }
@@ -3687,6 +3688,7 @@ document.addEventListener('change', async ev => {
     case 'setVerein': { const s0 = settings(); s0.vereine[el.dataset.v] = el.value.trim(); put(s0); break; }
     case 'setUrk': { const s0 = settings(); s0.urk[el.dataset.k] = el.value.trim() || KL_URK_DEF[el.dataset.k]; put(s0); break; }
     case 'setStichtag': { const s0 = settings(); s0.stichtag = el.value; put(s0); render(); break; }
+    case 'setJw': { const mm = get(el.dataset.id); put(Object.assign({}, mm, {jw: el.checked})); toast(el.checked ? `„${mm.name}“ zählt zur Jahreswertung` : `„${mm.name}“ zählt nicht zur Jahreswertung`, 3000); render(); break; }
     case 'setTie': { const s0 = settings(); s0.tie = el.value; put(s0); render(); break; }
     case 'setHeim': { const s0 = settings(); s0.heim = el.value.trim() || 'kellerberg|ssvk'; put(s0); break; }
     case 'moveSq': { if(!el.value) break; const q = squadsOf(m.id).find(o=>o.key===el.value);
