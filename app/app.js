@@ -4,7 +4,7 @@
    Eine Datei, läuft offline im Browser. Abgleich über die
    SGKP-Station (Windows) im WLAN.
    ========================================================= */
-const VERSION = '1.1.1';
+const VERSION = '1.1.3';
 const PROG = {
   halb:  {name:'Halbprogramm', n:3, pT:'150"', dT:'20"', max:300, desc:'3×5 Schuss in 150 s + 3×5 Schuss in 20 s'},
   voll:  {name:'Vollprogramm', n:6, pT:'150"', dT:'20"', max:600, desc:'6×5 Schuss in 150 s + 6×5 Schuss in 20 s'},
@@ -525,7 +525,7 @@ function shooterCard(s, m){
   const ev = evalShooter(s,m);
   return `<div class="sc"><div class="hd"><select class="st" data-act="setStand" data-id="${s.id}" title="Stand">${['',1,2,3,4,5,6].map(k=>`<option value="${k}" ${String(s.stand||'')===String(k)?'selected':''}>${k?'Stand '+k:'Stand –'}</option>`).join('')}</select>
     <button class="btn sm sec" data-act="mvStand" data-id="${s.id}" data-d="-1" title="nach vorne">▲</button><button class="btn sm sec" data-act="mvStand" data-id="${s.id}" data-d="1" title="nach hinten">▼</button><span class="nm" data-act="openShooter" data-id="${s.id}">${esc(s.nach)} ${esc(s.vor)}</span>
-    <span class="badge">${klOf(s,m)}</span>${s.paid?'':'<span class="badge warn">nicht bezahlt</span>'}<select data-act="setStatus" data-id="${s.id}" title="DQ / DNF" style="min-height:28px;padding:1px 2px;${s.status?'background:#ffd9d9;color:#a11;font-weight:700':''}"><option value="">✓</option><option ${s.status==='DQ'?'selected':''}>DQ</option><option ${s.status==='DNF'?'selected':''}>DNF</option></select><span class="mut">${esc(clubShort(s.verein))}</span><span class="tot" data-tot="${s.id}">${ev.best?ev.tot:'–'}</span></div>
+    <span class="badge">${klOf(s,m)}</span>${s.paid?'':'<span class="badge warn">nicht bezahlt</span>'}<select data-act="setStatus" data-id="${s.id}" title="DQ / DNF" style="min-height:28px;padding:1px 2px;${s.status?'background:#ffd9d9;font-weight:700;border-color:#a11':''}"><option value="">✓</option><option ${s.status==='DQ'?'selected':''}>DQ</option><option ${s.status==='DNF'?'selected':''}>DNF</option></select><span class="mut">${esc(clubShort(s.verein))}</span><span class="tot" data-tot="${s.id}">${ev.best?ev.tot:'–'}</span></div>
     ${entryTable(s,m,true)}</div>`;
 }
 function shotTable(s, m){
@@ -1122,6 +1122,30 @@ document.addEventListener('keydown', ev => {
   if(ev.key === 'Enter'){ ev.preventDefault(); focusNext(el); }
 });
 document.addEventListener('focusin', ev => { const el = ev.target; if(el.dataset && (el.dataset.sid || el.dataset.shot) && el.select){ const v0 = el.value; if(v0) setTimeout(()=>{ if(document.activeElement === el && el.value === v0) el.select(); }, 0); } });
+
+/* ---------------- Gut lesbare Auswahl (Tablet/Handy) ---------------- */
+const TOUCH_PICKER = !!window.Android || (window.matchMedia && matchMedia('(pointer:coarse)').matches);
+function openPicker(sel){
+  const opts = [...sel.options];
+  const lab = sel.closest('label') ? (sel.closest('label').childNodes[0].textContent||'').trim() : (sel.title || 'Auswahl');
+  const host = document.createElement('div'); host.id = 'pickerHost';
+  host.innerHTML = `<div class="modal" style="align-items:center"><div class="box picker"><div class="ph">${esc(lab)}</div>
+    ${opts.map((o,i)=>`<button class="po ${o.selected?'sel':''}" data-i="${i}" ${o.disabled?'disabled':''}>${esc(o.textContent)}</button>`).join('')}
+    <button class="po cancel" data-i="-1">Abbrechen</button></div></div>`;
+  host.addEventListener('click', e => {
+    const b = e.target.closest('button.po'); if(!b){ if(e.target.classList.contains('modal')) host.remove(); return; }
+    e.stopPropagation(); const i = +b.dataset.i; host.remove();
+    if(i >= 0 && sel.selectedIndex !== i){ sel.selectedIndex = i; sel.dispatchEvent(new Event('change', {bubbles:true})); }
+  });
+  document.body.appendChild(host);
+  const cur = host.querySelector('.po.sel'); if(cur) cur.scrollIntoView({block:'center'});
+}
+if(TOUCH_PICKER){
+  const open = e => { const sel = e.target.closest && e.target.closest('select'); if(!sel || sel.disabled || sel.multiple) return; e.preventDefault(); e.stopPropagation(); if(e.type !== 'mousedown' || !document.getElementById('pickerHost')) { if(!document.getElementById('pickerHost')) openPicker(sel); } };
+  document.addEventListener('touchend', open, {capture:true, passive:false});
+  document.addEventListener('mousedown', open, true);
+  document.addEventListener('keydown', e => { if(e.target.tagName === 'SELECT' && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); openPicker(e.target); } }, true);
+}
 
 /* ---------------- Start ---------------- */
 (async function start(){
