@@ -4,7 +4,7 @@
    Eine Datei, läuft offline im Browser. Abgleich über die
    SGKP-Station (Windows) im WLAN.
    ========================================================= */
-const VERSION = '1.1.5';
+const VERSION = '1.1.6';
 const PROG = {
   halb:  {name:'Halbprogramm', n:3, pT:'150"', dT:'20"', max:300, desc:'3×5 Schuss in 150 s + 3×5 Schuss in 20 s'},
   voll:  {name:'Vollprogramm', n:6, pT:'150"', dT:'20"', max:600, desc:'6×5 Schuss in 150 s + 6×5 Schuss in 20 s'},
@@ -694,16 +694,17 @@ function jwData(){
     const top = Object.keys(cnt).sort((x,y)=>cnt[y]-cnt[x])[0]; if(top && cnt[top]) nP[top] = 3;
   }
   Object.keys(PROG).forEach(k => { nP[k] = Math.max(0, Math.min(9, +nP[k] || 0)); });
-  const ms = msY.filter(m => nP[m.prog] > 0).sort((a,b)=>a.datum.localeCompare(b.datum));
-  const people = {};
-  ms.forEach(m => shootersOf(m.id).forEach(s => {
+  const ms = msY.slice().sort((a,b)=>a.datum.localeCompare(b.datum));
+  const people = {}; const dgMax = {};
+  ms.forEach(m => { dgMax[m.id] = 1; shootersOf(m.id).forEach(s => {
     if(s.ak || s.status) return; if(jw.home && !isHomeShooter(s)) return;
     const ev = evalShooter(s,m); const k = personKey(s);
     const p = people[k] = people[k] || {k, nach:s.nach, vor:s.vor, verein:s.verein, res:{}, klLast:'', dLast:'9999'};
     if(m.datum < p.dLast){ p.klLast = klOf(s,m); p.dLast = m.datum; p.nach = s.nach; p.vor = s.vor; }
-    if(ev.best) p.res[m.id] = ev.tot;
-  }));
-  const progOf = {}; ms.forEach(m => progOf[m.id] = m.prog);
+    ev.dgs.forEach(x => { p.res[m.id+':'+x.dg] = x.tot; if(x.dg > dgMax[m.id]) dgMax[m.id] = x.dg; });
+  }); });
+  const cols = []; ms.forEach(m => { for(let dg=1; dg<=dgMax[m.id]; dg++) cols.push({key:m.id+':'+dg, m, dg, n:dgMax[m.id]}); });
+  const progOf = {}; cols.forEach(c => progOf[c.key] = c.m.prog);
   Object.values(people).forEach(p => {
     p.kl = sel.kl[p.k] || p.klLast;
     const ids = Object.keys(p.res);
@@ -713,7 +714,12 @@ function jwData(){
     p.sum = p.sel.reduce((x,id)=>x+p.res[id],0); p.cnt = ids.length;
     p.sorted = p.sel.map(id=>p.res[id]).sort((a,b)=>b-a);
   });
-  return {years, ms, people:Object.values(people), sel, nP, cnt};
+  return {years, ms, cols, people:Object.values(people), sel, nP, cnt};
+}
+function jwHead(d){
+  const r1 = d.ms.map(m=>{ const n = d.cols.filter(c=>c.m.id===m.id).length; return `<th class="c jm" colspan="${n}" title="${esc(m.name)}">${deDate(m.datum).slice(0,6)}<br><span class="mut">${PROG[m.prog].name}${d.nP[m.prog]?'':' (zählt nicht)'}</span></th>`; }).join('');
+  const r2 = d.cols.map(c=>`<th class="c jd ${c.dg===1?"jm":""}">${c.dg}. Start</th>`).join('');
+  return {r1, r2};
 }
 function jwRule(d){ const l = Object.keys(PROG).filter(k=>d.nP[k]>0).map(k=>`${PROG[k].name}: beste ${d.nP[k]}`); return l.length ? l.join(' · ') : 'kein Bewerb gewählt'; }
 function jwRank(people, kl){
@@ -723,13 +729,14 @@ function jwRank(people, kl){
 function cmpArr(a,b){ for(let i=0;i<Math.max(a.length,b.length);i++){ if((b[i]||0)!==(a[i]||0)) return (b[i]||0)-(a[i]||0); } return 0; }
 function vJahr(){
   const d = jwData();
-  const head = `<tr><th class="c">Rang</th><th>Name</th><th>Vorname</th><th>Klasse</th>${d.ms.map(m=>`<th class="c" title="${esc(m.name)}">${deDate(m.datum).slice(0,6)}<br><span class="mut">${PROG[m.prog].name.slice(0,5)}.</span></th>`).join('')}<th class="c">Anz.</th><th class="n">Summe</th></tr>`;
+  const hh = jwHead(d);
+  const head = `<tr><th class="c" rowspan="2">Rang</th><th rowspan="2">Name</th><th rowspan="2">Vorname</th><th rowspan="2">Klasse</th>${hh.r1}<th class="c" rowspan="2">gezählt</th><th class="n" rowspan="2">Summe</th></tr><tr>${hh.r2}</tr>`;
   const blocks = KL.map(kl => { const l = jwRank(d.people, kl); const noSel = d.people.filter(p=>p.kl===kl && !p.sel.length);
     if(!l.length && !noSel.length) return '';
     return `<div class="card"><h3>${KL_NAME[kl]}</h3><div class="scroll"><table class="t">${head}
     ${l.concat(noSel).map(p=>`<tr><td class="c"><b>${p.rank&&p.sel.length?p.rank:''}</b></td><td>${esc(p.nach)}</td><td>${esc(p.vor)}</td>
       <td><select data-act="jwKl" data-k="${esc(p.k)}">${KL.map(k=>`<option ${k===p.kl?'selected':''}>${k}</option>`).join('')}</select></td>
-      ${d.ms.map(m=>{ const v = p.res[m.id]; return v==null?`<td class="yc none">–</td>`:`<td class="yc ${p.sel.includes(m.id)?'sel':''}" data-act="jwT" data-k="${esc(p.k)}" data-m="${m.id}">${v}</td>`; }).join('')}
+      ${d.cols.map(c=>{ const v = p.res[c.key]; const cl = (c.dg===1?'ys ':'') + (c.dg>1?'y2 ':''); return v==null?`<td class="yc none ${cl}">–</td>`:`<td class="yc ${cl}${p.sel.includes(c.key)?'sel':''}" data-act="jwT" data-k="${esc(p.k)}" data-m="${c.key}">${v}</td>`; }).join('')}
       <td class="c">${p.sel.length}/${p.cnt}${p.man?` <span class="link" data-act="jwReset" data-k="${esc(p.k)}" title="wieder automatisch (${esc(jwRule(d))})">↺</span>`:''}</td><td class="n"><b>${p.sum}</b></td></tr>`).join('')}
     </table></div></div>`; }).join('');
   const progRows = Object.entries(PROG).map(([k,P]) => `<tr><td><b>${P.name}</b></td><td class="mut">${d.cnt[k]} Bewerb${d.cnt[k]===1?'':'e'} in ${esc(jw.year)}</td>
@@ -991,9 +998,10 @@ function jwPrint(){
     out += pg(`<div class="el-band">SSVK Sportschützenverein Kellerberg<span class="z">ZVR: 554882883</span></div>
       <div class="el-sub"><span>Jahreswertung ${jw.year}</span><span class="r">${esc(jwRule(d))}</span></div>
       <div class="el-prog">${KL_NAME[kl]}</div>
-      <table class="el"><tr><th style="text-align:center">Rang</th><th>Name</th><th>Vorname</th>${d.ms.map(m=>`<th class="n">${deDate(m.datum).slice(0,6)}</th>`).join('')}<th class="c">Anz.</th><th class="n">Summe</th></tr>
-      ${l.map(p=>`<tr><td class="rk">${p.rank}</td><td>${esc(p.nach)}</td><td>${esc(p.vor)}</td>${d.ms.map(m=>{ const v=p.res[m.id]; return `<td class="n" style="${p.sel.includes(m.id)?'font-weight:700':'color:#888'}">${v==null?'':v}</td>`; }).join('')}<td class="c">${p.sel.length}</td><td class="n" style="font-weight:700;font-size:10.5pt">${p.sum}</td></tr>`).join('')}</table>
-      <p style="font-size:8pt;margin-top:3mm">Fett = gewertetes Ergebnis.</p><img class="sig" src="${IMG.sig}">
+      <table class="el"><tr><th style="text-align:center" rowspan="2">Rang</th><th rowspan="2">Name</th><th rowspan="2">Vorname</th>${d.ms.map(m=>`<th class="c" style="text-align:center;font-size:7.5pt" colspan="${d.cols.filter(c=>c.m.id===m.id).length}">${deDate(m.datum).slice(0,6)} ${PROG[m.prog].name.slice(0,5)}.</th>`).join('')}<th class="c" rowspan="2">Anz.</th><th class="n" rowspan="2">Summe</th></tr>
+      <tr>${d.cols.map(c=>`<th class="c" style="text-align:center;font-size:7pt">${c.dg}.</th>`).join('')}</tr>
+      ${l.map(p=>`<tr><td class="rk">${p.rank}</td><td>${esc(p.nach)}</td><td>${esc(p.vor)}</td>${d.cols.map(c=>{ const v=p.res[c.key]; const on = p.sel.includes(c.key); return `<td class="n" style="text-align:center;${on?'font-weight:700;background:#d9f2e2':'color:#888'}">${v==null?'':v}</td>`; }).join('')}<td class="c">${p.sel.length}</td><td class="n" style="font-weight:700;font-size:10.5pt">${p.sum}</td></tr>`).join('')}</table>
+      <p style="font-size:8pt;margin-top:3mm">Grün/fett = gewertetes Ergebnis; je Bewerb alle Starts.</p><img class="sig" src="${IMG.sig}">
       <div class="el-foot"><span>Stand ${new Date().toLocaleDateString('de-AT')}</span><span class="r">${KL_NAME[kl]}</span></div>`);
   });
   return out;
