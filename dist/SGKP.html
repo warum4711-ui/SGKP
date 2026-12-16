@@ -202,6 +202,11 @@ nav.tabs button:disabled{opacity:1;color:#9ea0cf}
 .mvrow{display:flex;align-items:center;gap:8px;margin-top:6px;padding-top:6px;border-top:1px solid var(--line);font-size:14px;color:var(--navy);font-weight:600}
 .mvrow span{white-space:nowrap}.mvrow select{flex:1;min-width:0;width:100%;min-height:34px;font-weight:400}
 .f{min-width:0;max-width:100%}.f select{max-width:100%;text-overflow:ellipsis}.slotpick .t td,.slotpick .t th{padding:6px 5px}
+.jwsel{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap;margin-top:8px}
+.jwp{border-collapse:collapse}
+.jwp th{font-size:12px;color:var(--mut);font-weight:400;text-align:left;padding:2px 10px 2px 0}
+.jwp td{padding:4px 12px 4px 0;border-top:1px solid var(--line)}
+.jwp select{min-width:170px}
 </style>
 </head><body>
 <div id="app">
@@ -2527,7 +2532,7 @@ var qrcode = function() {
    Eine Datei, läuft offline im Browser. Abgleich über die
    SGKP-Station (Windows) im WLAN.
    ========================================================= */
-const VERSION = '1.1.4';
+const VERSION = '1.1.5';
 const PROG = {
   halb:  {name:'Halbprogramm', n:3, pT:'150"', dT:'20"', max:300, desc:'3×5 Schuss in 150 s + 3×5 Schuss in 20 s'},
   voll:  {name:'Vollprogramm', n:6, pT:'150"', dT:'20"', max:600, desc:'6×5 Schuss in 150 s + 6×5 Schuss in 20 s'},
@@ -3202,16 +3207,22 @@ function vListen(m){
 }
 
 /* ---------------- Ansicht: Jahreswertung ---------------- */
-let jw = {year:'', prog:'', n:3, home:true};
+let jw = {year:'', home:true};
 function personKey(s){ return norm(s.nach)+'|'+norm(s.vor); }
 function jwData(){
   const years = [...new Set(matches().map(m=>yearOf(m.datum)).filter(Boolean))].sort().reverse();
   if(!jw.year || !years.includes(jw.year)) jw.year = years[0] || String(new Date().getFullYear());
-  const ms0 = matches().filter(m => yearOf(m.datum) === jw.year && m.jw !== false);
-  if(!jw.prog){ const c={}; ms0.forEach(m=>c[m.prog]=(c[m.prog]||0)+1); jw.prog = Object.keys(c).sort((a,b)=>c[b]-c[a])[0] || 'halb'; }
-  const ms = ms0.filter(m => jw.prog === 'alle' || m.prog === jw.prog).sort((a,b)=>a.datum.localeCompare(b.datum));
-  const selId = 'y_'+jw.year+'_'+jw.prog; const sel = get(selId) || {id:selId, t:'yearsel', sel:{}, kl:{}, n:null};
-  const n = sel.n || jw.n;
+  const msY = matches().filter(m => yearOf(m.datum) === jw.year && m.jw !== false);
+  const cnt = {}; Object.keys(PROG).forEach(k => cnt[k] = msY.filter(m=>m.prog===k).length);
+  const selId = 'y_'+jw.year; const sel = get(selId) || {id:selId, t:'yearsel', sel:{}, kl:{}, n:null};
+  if(!sel.sel) sel.sel = {}; if(!sel.kl) sel.kl = {};
+  let nP = sel.n && typeof sel.n === 'object' ? Object.assign({}, sel.n) : null;
+  if(!nP){ // Vorgabe: häufigster Bewerb des Jahres mit den besten 3, die anderen nicht
+    nP = {}; Object.keys(PROG).forEach(k => nP[k] = 0);
+    const top = Object.keys(cnt).sort((x,y)=>cnt[y]-cnt[x])[0]; if(top && cnt[top]) nP[top] = 3;
+  }
+  Object.keys(PROG).forEach(k => { nP[k] = Math.max(0, Math.min(9, +nP[k] || 0)); });
+  const ms = msY.filter(m => nP[m.prog] > 0).sort((a,b)=>a.datum.localeCompare(b.datum));
   const people = {};
   ms.forEach(m => shootersOf(m.id).forEach(s => {
     if(s.ak || s.status) return; if(jw.home && !isHomeShooter(s)) return;
@@ -3220,16 +3231,19 @@ function jwData(){
     if(m.datum < p.dLast){ p.klLast = klOf(s,m); p.dLast = m.datum; p.nach = s.nach; p.vor = s.vor; }
     if(ev.best) p.res[m.id] = ev.tot;
   }));
+  const progOf = {}; ms.forEach(m => progOf[m.id] = m.prog);
   Object.values(people).forEach(p => {
     p.kl = sel.kl[p.k] || p.klLast;
     const ids = Object.keys(p.res);
-    p.sel = sel.sel[p.k] ? sel.sel[p.k].filter(id => ids.includes(id)) : ids.sort((a,b)=>p.res[b]-p.res[a]).slice(0,n);
+    const auto = []; Object.keys(PROG).forEach(pk => { auto.push(...ids.filter(id=>progOf[id]===pk).sort((a,b)=>p.res[b]-p.res[a]).slice(0, nP[pk])); });
+    p.sel = sel.sel[p.k] ? sel.sel[p.k].filter(id => ids.includes(id)) : auto;
     p.man = !!sel.sel[p.k];
     p.sum = p.sel.reduce((x,id)=>x+p.res[id],0); p.cnt = ids.length;
     p.sorted = p.sel.map(id=>p.res[id]).sort((a,b)=>b-a);
   });
-  return {years, ms, people:Object.values(people), sel, n};
+  return {years, ms, people:Object.values(people), sel, nP, cnt};
 }
+function jwRule(d){ const l = Object.keys(PROG).filter(k=>d.nP[k]>0).map(k=>`${PROG[k].name}: beste ${d.nP[k]}`); return l.length ? l.join(' · ') : 'kein Bewerb gewählt'; }
 function jwRank(people, kl){
   const l = people.filter(p => p.kl === kl && p.sel.length).sort((a,b)=> b.sum-a.sum || b.sel.length-a.sel.length || cmpArr(a.sorted,b.sorted) || coll.compare(a.nach,b.nach));
   l.forEach((p,i)=>p.rank=i+1); return l;
@@ -3244,15 +3258,16 @@ function vJahr(){
     ${l.concat(noSel).map(p=>`<tr><td class="c"><b>${p.rank&&p.sel.length?p.rank:''}</b></td><td>${esc(p.nach)}</td><td>${esc(p.vor)}</td>
       <td><select data-act="jwKl" data-k="${esc(p.k)}">${KL.map(k=>`<option ${k===p.kl?'selected':''}>${k}</option>`).join('')}</select></td>
       ${d.ms.map(m=>{ const v = p.res[m.id]; return v==null?`<td class="yc none">–</td>`:`<td class="yc ${p.sel.includes(m.id)?'sel':''}" data-act="jwT" data-k="${esc(p.k)}" data-m="${m.id}">${v}</td>`; }).join('')}
-      <td class="c">${p.sel.length}/${p.cnt}${p.man?` <span class="link" data-act="jwReset" data-k="${esc(p.k)}" title="wieder automatisch die besten ${d.n}">↺</span>`:''}</td><td class="n"><b>${p.sum}</b></td></tr>`).join('')}
+      <td class="c">${p.sel.length}/${p.cnt}${p.man?` <span class="link" data-act="jwReset" data-k="${esc(p.k)}" title="wieder automatisch (${esc(jwRule(d))})">↺</span>`:''}</td><td class="n"><b>${p.sum}</b></td></tr>`).join('')}
     </table></div></div>`; }).join('');
+  const progRows = Object.entries(PROG).map(([k,P]) => `<tr><td><b>${P.name}</b></td><td class="mut">${d.cnt[k]} Bewerb${d.cnt[k]===1?'':'e'} in ${esc(jw.year)}</td>
+     <td><select data-act="jwN" data-p="${k}" title="${P.name} – gezählte Ergebnisse">${[0,1,2,3,4,5,6,7,8,9].map(n=>`<option value="${n}" ${n===d.nP[k]?'selected':''}>${n===0?'0 – nicht zählen':n===1?'1 Ergebnis':n+' Ergebnisse'}</option>`).join('')}</select></td></tr>`).join('');
   return `<div class="card"><div class="row"><h2 class="grow">Jahreswertung</h2>
-   <label class="f">Jahr<select data-act="jwYear">${(d.years.length?d.years:[jw.year]).map(y=>`<option ${y===jw.year?'selected':''}>${y}</option>`).join('')}</select></label>
-   <label class="f">Bewerb<select data-act="jwProg">${Object.entries(PROG).map(([k,p])=>`<option value="${k}" ${jw.prog===k?'selected':''}>${p.name}</option>`).join('')}<option value="alle" ${jw.prog==='alle'?'selected':''}>alle zusammen</option></select></label>
-   <label class="f">Beste Ergebnisse<select data-act="jwN">${[1,2,3,4,5,6,7,8,9,10].map(n=>`<option ${n===d.n?'selected':''}>${n}</option>`).join('')}</select></label>
-   <label class="chk" style="margin-top:14px"><input type="checkbox" data-act="jwHome" ${jw.home?'checked':''}> nur SSV Kellerberg</label>
+   <label class="chk"><input type="checkbox" data-act="jwHome" ${jw.home?'checked':''}> nur SSV Kellerberg</label>
    <button class="btn" data-act="printJw">Jahreswertung drucken</button></div>
-   <p class="mut">${d.ms.length} Bewerb(e) in ${jw.year}. Grün = zählt. Ein Tipp auf ein Ergebnis nimmt es dazu oder heraus; ↺ setzt wieder auf die besten ${d.n}. Die Klasse ist die aus dem ersten Bewerb des Jahres und lässt sich hier ändern.</p></div>
+   <div class="jwsel"><label class="f">Jahr<select data-act="jwYear">${(d.years.length?d.years:[jw.year]).map(y=>`<option ${y===jw.year?'selected':''}>${y}</option>`).join('')}</select></label>
+   <table class="jwp"><tr><th>Bewerb</th><th></th><th>gezählte Ergebnisse</th></tr>${progRows}</table></div>
+   <p class="mut">Gezählt werden je Bewerbsart die besten Ergebnisse laut Auswahl (${esc(jwRule(d))}); die Summe ergibt die Jahreswertung. Grün = zählt. Ein Tipp auf ein Ergebnis nimmt es dazu oder heraus; ↺ setzt wieder auf die automatische Auswahl. Die Klasse ist die aus dem ersten Bewerb des Jahres und lässt sich hier ändern.</p></div>
    ${blocks || '<div class="card empty">Für diese Auswahl gibt es noch keine Ergebnisse.</div>'}`;
 }
 function jwSave(fn){ const d = jwData(); const s = JSON.parse(JSON.stringify(d.sel)); fn(s, d); put(s); render(); }
@@ -3502,7 +3517,7 @@ function jwPrint(){
   const d = jwData(); let out = '';
   KL.forEach(kl => { const l = jwRank(d.people, kl); if(!l.length) return;
     out += pg(`<div class="el-band">SSVK Sportschützenverein Kellerberg<span class="z">ZVR: 554882883</span></div>
-      <div class="el-sub"><span>Jahreswertung ${jw.year} – ${jw.prog==='alle'?'alle Bewerbe':PROG[jw.prog].name}</span><span class="r">beste ${d.n} Ergebnisse</span></div>
+      <div class="el-sub"><span>Jahreswertung ${jw.year}</span><span class="r">${esc(jwRule(d))}</span></div>
       <div class="el-prog">${KL_NAME[kl]}</div>
       <table class="el"><tr><th style="text-align:center">Rang</th><th>Name</th><th>Vorname</th>${d.ms.map(m=>`<th class="n">${deDate(m.datum).slice(0,6)}</th>`).join('')}<th class="c">Anz.</th><th class="n">Summe</th></tr>
       ${l.map(p=>`<tr><td class="rk">${p.rank}</td><td>${esc(p.nach)}</td><td>${esc(p.vor)}</td>${d.ms.map(m=>{ const v=p.res[m.id]; return `<td class="n" style="${p.sel.includes(m.id)?'font-weight:700':'color:#888'}">${v==null?'':v}</td>`; }).join('')}<td class="c">${p.sel.length}</td><td class="n" style="font-weight:700;font-size:10.5pt">${p.sum}</td></tr>`).join('')}</table>
@@ -3652,9 +3667,8 @@ document.addEventListener('change', async ev => {
     case 'ukN': ukN = +el.value; ukSel.x = {}; render(); break;
     case 'ukKl': ukSel.kl[el.dataset.k] = el.checked; break;
     case 'ukX': ukSel.x[el.dataset.id] = el.checked; break;
-    case 'jwYear': jw.year = el.value; jw.prog = ''; render(); break;
-    case 'jwProg': jw.prog = el.value; render(); break;
-    case 'jwN': jwSave(s => { s.n = +el.value; s.sel = {}; }); break;
+    case 'jwYear': jw.year = el.value; render(); break;
+    case 'jwN': jwSave((s,d) => { s.n = Object.assign({}, d.nP, {[el.dataset.p]: +el.value}); s.sel = {}; }); break;
     case 'jwHome': jw.home = el.checked; render(); break;
     case 'jwKl': jwSave(s => { s.kl[el.dataset.k] = el.value; }); break;
     case 'importNew': case 'importCur': {

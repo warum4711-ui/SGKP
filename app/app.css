@@ -195,3 +195,8 @@ nav.tabs button:disabled{opacity:1;color:#9ea0cf}
 .mvrow{display:flex;align-items:center;gap:8px;margin-top:6px;padding-top:6px;border-top:1px solid var(--line);font-size:14px;color:var(--navy);font-weight:600}
 .mvrow span{white-space:nowrap}.mvrow select{flex:1;min-width:0;width:100%;min-height:34px;font-weight:400}
 .f{min-width:0;max-width:100%}.f select{max-width:100%;text-overflow:ellipsis}.slotpick .t td,.slotpick .t th{padding:6px 5px}
+.jwsel{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap;margin-top:8px}
+.jwp{border-collapse:collapse}
+.jwp th{font-size:12px;color:var(--mut);font-weight:400;text-align:left;padding:2px 10px 2px 0}
+.jwp td{padding:4px 12px 4px 0;border-top:1px solid var(--line)}
+.jwp select{min-width:170px}
