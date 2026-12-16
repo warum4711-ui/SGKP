@@ -2544,7 +2544,7 @@ var qrcode = function() {
    Eine Datei, läuft offline im Browser. Abgleich über die
    SGKP-Station (Windows) im WLAN.
    ========================================================= */
-const VERSION = '1.2.1';
+const VERSION = '1.2.2';
 const PROG = {
   halb:  {name:'Halbprogramm', n:3, pT:'150"', dT:'20"', max:300, desc:'3×5 Schuss in 150 s + 3×5 Schuss in 20 s'},
   voll:  {name:'Vollprogramm', n:6, pT:'150"', dT:'20"', max:600, desc:'6×5 Schuss in 150 s + 6×5 Schuss in 20 s'},
@@ -2948,7 +2948,8 @@ function vKassa(m){
    ${list.map((s,i) => { const n = +s.starts || 1; const q = sqKey(s);
      const grp = kaByTime() && (i===0 || sqKey(list[i-1]) !== q) ? `<tr class="grp"><td colspan="6">${esc(sqLabel(s))} · ${list.filter(o=>sqKey(o)===q).length} Schützen</td></tr>` : '';
      const h3 = hallCount(m,s,'3'), h4 = hallCount(m,s,'4');
-     return grp + `<tr style="${s.paid?'background:#eaf7ef':''}">
+     const alt = i % 2 === 1;
+     return grp + `<tr style="background:${s.paid ? (alt?'#cfeedb':'#eaf7ef') : (alt?'#eceef4':'#ffffff')}">
       <td><span class="link" data-act="openShooter" data-id="${s.id}" style="font-size:17px"><b>${esc(s.nach)}</b> ${esc(s.vor)}</span><div class="mut">${esc(clubShort(s.verein))}</div></td>
       <td>${klOf(s,m)}</td><td class="mut">${esc(sqShort(s))}</td>
       <td class="c"><span class="seg">${[1,2].map(k=>`<button class="btn sm ${n===k?'':'sec'}" data-act="setStarts" data-id="${s.id}" data-n="${k}">${k}</button>`).join('')}</span></td>
