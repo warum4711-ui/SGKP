@@ -214,6 +214,8 @@ th.jm{border-left:2px solid #c9cbe0}
 th.jd{font-size:11px;font-weight:600}
 
 .yc.none.y2{color:#bbb}
+.jwt tr.zb td{background:#eef0f4}
+.jwt tr.zb td.yc.sel{background:#c9ead6}
 </style>
 </head><body>
 <div id="app">
@@ -2539,7 +2541,7 @@ var qrcode = function() {
    Eine Datei, läuft offline im Browser. Abgleich über die
    SGKP-Station (Windows) im WLAN.
    ========================================================= */
-const VERSION = '1.1.7';
+const VERSION = '1.1.8';
 const PROG = {
   halb:  {name:'Halbprogramm', n:3, pT:'150"', dT:'20"', max:300, desc:'3×5 Schuss in 150 s + 3×5 Schuss in 20 s'},
   voll:  {name:'Vollprogramm', n:6, pT:'150"', dT:'20"', max:600, desc:'6×5 Schuss in 150 s + 6×5 Schuss in 20 s'},
@@ -3276,8 +3278,8 @@ function vJahr(){
   const head = `<tr><th class="c" rowspan="2">Rang</th><th rowspan="2">Name</th><th rowspan="2">Vorname</th><th rowspan="2">Klasse</th>${hh.r1}<th class="c" rowspan="2">gezählt</th><th class="n" rowspan="2">Summe</th></tr><tr>${hh.r2}</tr>`;
   const blocks = (d.view==='ges' ? ['G'] : d.view==='beide' ? ['G',...KL] : KL).map(kl => { const l = jwRank(d.people, kl); const noSel = d.people.filter(p=>(kl==='G'||p.kl===kl) && !p.sel.length);
     if(!l.length && !noSel.length) return '';
-    return `<div class="card"><h3>${kl==='G'?'Gesamtwertung':KL_NAME[kl]}</h3><div class="scroll"><table class="t">${head}
-    ${l.concat(noSel).map(p=>`<tr><td class="c"><b>${p.rank&&p.sel.length?p.rank:''}</b></td><td>${esc(p.nach)}</td><td>${esc(p.vor)}</td>
+    return `<div class="card"><h3>${kl==='G'?'Gesamtwertung':KL_NAME[kl]}</h3><div class="scroll"><table class="t jwt">${head}
+    ${l.concat(noSel).map((p,ri)=>`<tr class="${ri%2?'zb':''}"><td class="c"><b>${p.rank&&p.sel.length?p.rank:''}</b></td><td>${esc(p.nach)}</td><td>${esc(p.vor)}</td>
       <td><select data-act="jwKl" data-k="${esc(p.k)}">${KL.map(k=>`<option ${k===p.kl?'selected':''}>${k}</option>`).join('')}</select></td>
       ${d.cols.map(c=>{ const v = p.res[c.key]; const cl = (c.dg===1?'ys ':'') + (c.dg>1?'y2 ':''); return v==null?`<td class="yc none ${cl}">–</td>`:`<td class="yc ${cl}${p.sel.includes(c.key)?'sel':''}" data-act="jwT" data-k="${esc(p.k)}" data-m="${c.key}">${v}</td>`; }).join('')}
       <td class="c">${p.sel.length}/${p.cnt}${p.man?` <span class="link" data-act="jwReset" data-k="${esc(p.k)}" title="wieder automatisch (${esc(jwRule(d))})">↺</span>`:''}</td><td class="n"><b>${p.sum}</b></td></tr>`).join('')}
@@ -3547,7 +3549,7 @@ function jwPrint(){
       <div class="el-prog">${kl==='G'?'Gesamtwertung':KL_NAME[kl]}</div>
       <table class="el"><tr><th style="text-align:center" rowspan="2">Rang</th><th rowspan="2">Name</th><th rowspan="2">Vorname</th>${d.ms.map(m=>`<th class="c" style="text-align:center;font-size:7.5pt" colspan="${d.cols.filter(c=>c.m.id===m.id).length}">${deDate(m.datum).slice(0,6)} ${PROG[m.prog].name.slice(0,5)}.</th>`).join('')}<th class="c" rowspan="2">Anz.</th><th class="n" rowspan="2">Summe</th></tr>
       <tr>${d.cols.map(c=>`<th class="c" style="text-align:center;font-size:7pt">${c.dg}.</th>`).join('')}</tr>
-      ${l.map(p=>`<tr><td class="rk">${p.rank}</td><td>${esc(p.nach)}</td><td>${esc(p.vor)}</td>${d.cols.map(c=>{ const v=p.res[c.key]; const on = p.sel.includes(c.key); return `<td class="n" style="text-align:center;${on?'font-weight:700;background:#d9f2e2':'color:#888'}">${v==null?'':v}</td>`; }).join('')}<td class="c">${p.sel.length}</td><td class="n" style="font-weight:700;font-size:10.5pt">${p.sum}</td></tr>`).join('')}</table>
+      ${l.map((p,ri)=>`<tr style="${ri%2?'background:#ececec':''}"><td class="rk">${p.rank}</td><td>${esc(p.nach)}</td><td>${esc(p.vor)}</td>${d.cols.map(c=>{ const v=p.res[c.key]; const on = p.sel.includes(c.key); return `<td class="n" style="text-align:center;${on?'font-weight:700;background:#d9f2e2':'color:#888'}">${v==null?'':v}</td>`; }).join('')}<td class="c">${p.sel.length}</td><td class="n" style="font-weight:700;font-size:10.5pt">${p.sum}</td></tr>`).join('')}</table>
       ${last?`<p style="font-size:8pt;margin-top:3mm">Grün/fett = gewertetes Ergebnis; je Bewerb alle Starts. Gleiche Summe = gleicher Rang.</p><img class="sig" src="${IMG.sig}">`:''}
       <div class="el-foot"><span>Stand ${new Date().toLocaleDateString('de-AT')}</span><span class="r">${kl==='G'?'Gesamtwertung':KL_NAME[kl]}${lAll.length>PER?` · Seite ${o/PER+1} von ${Math.ceil(lAll.length/PER)}`:''}</span></div>`); }
   });
