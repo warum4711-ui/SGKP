@@ -158,3 +158,20 @@ table.ka td{padding:8px 6px}
 .seg{display:inline-flex;gap:3px}
 input.big{width:28px;height:28px}
 .sc .hd select.st{background:var(--navy);color:#fff;border:0;font-weight:700;min-height:30px;padding:2px 4px}
+table.ent tr.dg2 td{background:#ececf1}
+table.ent tr.sep td{border-top:2px solid #6b6f80;height:0;padding:0}
+table.ent input.shots{background:#eef7ff;border-color:#7aa7d6}
+table.shot{border-collapse:collapse;width:100%;min-width:560px}
+table.shot th{font-size:12px;color:var(--mut);font-weight:600;padding:3px}
+table.shot td{padding:3px;text-align:center}
+table.shot td.lb{text-align:left;font-size:13px;font-weight:600;color:var(--navy);white-space:nowrap}
+table.shot input{width:100%;max-width:58px;min-height:42px;font-size:20px;text-align:center;border:1px solid #bfc3d4;border-radius:6px}
+table.shot input.bad{background:#ffd9d9;border-color:#d22}
+table.shot td.sum{font-weight:700;font-size:16px;min-width:46px}
+table.shot tr.st td{background:var(--navy);color:#fff;font-weight:700;text-align:left;padding:6px 8px;border-top:3px solid #fff}
+table.shot tr.st.dg2 td{background:#5a5d78}
+table.shot tr.st td.tot{text-align:center;font-size:18px}
+table.shot tr.sub td{border-top:1px solid var(--line);color:var(--navy)}
+table.shot tr.dg2 td:not(.lb){background:#ececf1}
+table.shot tr.dg2 td.lb{background:#ececf1}
+table.shot tr.st.dg2 td{background:#5a5d78}

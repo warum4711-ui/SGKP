@@ -165,6 +165,23 @@ table.ka td{padding:8px 6px}
 .seg{display:inline-flex;gap:3px}
 input.big{width:28px;height:28px}
 .sc .hd select.st{background:var(--navy);color:#fff;border:0;font-weight:700;min-height:30px;padding:2px 4px}
+table.ent tr.dg2 td{background:#ececf1}
+table.ent tr.sep td{border-top:2px solid #6b6f80;height:0;padding:0}
+table.ent input.shots{background:#eef7ff;border-color:#7aa7d6}
+table.shot{border-collapse:collapse;width:100%;min-width:560px}
+table.shot th{font-size:12px;color:var(--mut);font-weight:600;padding:3px}
+table.shot td{padding:3px;text-align:center}
+table.shot td.lb{text-align:left;font-size:13px;font-weight:600;color:var(--navy);white-space:nowrap}
+table.shot input{width:100%;max-width:58px;min-height:42px;font-size:20px;text-align:center;border:1px solid #bfc3d4;border-radius:6px}
+table.shot input.bad{background:#ffd9d9;border-color:#d22}
+table.shot td.sum{font-weight:700;font-size:16px;min-width:46px}
+table.shot tr.st td{background:var(--navy);color:#fff;font-weight:700;text-align:left;padding:6px 8px;border-top:3px solid #fff}
+table.shot tr.st.dg2 td{background:#5a5d78}
+table.shot tr.st td.tot{text-align:center;font-size:18px}
+table.shot tr.sub td{border-top:1px solid var(--line);color:var(--navy)}
+table.shot tr.dg2 td:not(.lb){background:#ececf1}
+table.shot tr.dg2 td.lb{background:#ececf1}
+table.shot tr.st.dg2 td{background:#5a5d78}
 </style>
 </head><body>
 <div id="app">
@@ -2490,7 +2507,7 @@ var qrcode = function() {
    Eine Datei, läuft offline im Browser. Abgleich über die
    SGKP-Station (Windows) im WLAN.
    ========================================================= */
-const VERSION = '1.0';
+const VERSION = '1.1';
 const PROG = {
   halb:  {name:'Halbprogramm', n:3, pT:'150"', dT:'20"', max:300, desc:'3×5 Schuss in 150 s + 3×5 Schuss in 20 s'},
   voll:  {name:'Vollprogramm', n:6, pT:'150"', dT:'20"', max:600, desc:'6×5 Schuss in 150 s + 6×5 Schuss in 20 s'},
@@ -2954,8 +2971,9 @@ function entryTable(s, m, compact){
     const isBest = ev.best && e && ev.best.dg === dg && ev.dgs.length > 1;
     ['p','d'].forEach((kind,ki) => {
       const arr = r[kind] || [];
-      h += `<tr class="${isBest?'best':''}"><td class="lb">${ki===0?dg+'. ':''}${kind==='p'?P.pT:P.dT}</td>` +
-        Array.from({length:P.n},(_,i)=>{ const v = arr[i]; return `<td><input inputmode="numeric" pattern="[0-9]*" maxlength="2" data-sid="${s.id}" data-dg="${dg}" data-k="${kind}" data-i="${i}" value="${v==null?'':v}" class="${v!=null&&v!==''&&(+v>50||+v<0)?'bad':''}"></td>`; }).join('') +
+      const sh = r[kind==='p'?'ps':'dsh'] || [];
+      h += `<tr class="${isBest?'best':''} ${dg%2===0?'dg2':''}"><td class="lb">${kind==='p'?P.pT:P.dT}</td>` +
+        Array.from({length:P.n},(_,i)=>{ const v = arr[i]; const fromShots = sh[i] && filled(sh[i]); return `<td><input inputmode="numeric" pattern="[0-9]*" maxlength="2" data-sid="${s.id}" data-dg="${dg}" data-k="${kind}" data-i="${i}" value="${v==null?'':v}" class="${v!=null&&v!==''&&(+v>50||+v<0)?'bad':''} ${fromShots?'shots':''}" ${fromShots?'title="aus Einzelschüssen"':''}></td>`; }).join('') +
         `<td class="sum" data-sum="${s.id}_${dg}_${kind}">${filled(arr)?sum(arr):''}</td>` +
         (ki===0 ? `<td class="dgt" rowspan="2" data-dgt="${s.id}_${dg}">${e?e.tot:''}</td>` : '') + `</tr>`;
     });
@@ -2973,6 +2991,7 @@ function onScoreInput(inp){
   const r = Object.assign({id, t:'result', sid, mid:m.id, dg, p:Array(P.n).fill(null), d:Array(P.n).fill(null)}, get(id)||{});
   r.p = (r.p||[]).slice(); r.d = (r.d||[]).slice();
   r[k][i] = v === '' ? null : +v;
+  const sk = k==='p'?'ps':'dsh'; if(r[sk] && r[sk][i]){ r[sk] = r[sk].slice(); r[sk][i] = null; inp.classList.remove('shots'); }
   inp.classList.toggle('bad', v !== '' && +v > 50);
   put(r);
   const arr = r[k]; const sc = document.querySelector(`[data-sum="${sid}_${dg}_${k}"]`); if(sc) sc.textContent = filled(arr) ? sum(arr) : '';
@@ -3012,14 +3031,60 @@ function shooterCard(s, m){
     <span class="badge">${klOf(s,m)}</span>${s.paid?'':'<span class="badge warn">nicht bezahlt</span>'}<select data-act="setStatus" data-id="${s.id}" title="DQ / DNF" style="min-height:28px;padding:1px 2px;${s.status?'background:#ffd9d9;color:#a11;font-weight:700':''}"><option value="">✓</option><option ${s.status==='DQ'?'selected':''}>DQ</option><option ${s.status==='DNF'?'selected':''}>DNF</option></select><span class="mut">${esc(clubShort(s.verein))}</span><span class="tot" data-tot="${s.id}">${ev.best?ev.tot:'–'}</span></div>
     ${entryTable(s,m,true)}</div>`;
 }
+function shotTable(s, m){
+  const P = PROG[m.prog]; const ev = evalShooter(s, m);
+  const shown = Math.min(Math.max(m.maxDg||2, +s.starts||1), Math.max(+s.starts||1, ev.dgs.length ? Math.max(...ev.dgs.map(d=>d.dg)) : 1) + (MORE[s.id]||0));
+  let h = `<table class="shot"><tr><th></th>${[1,2,3,4,5].map(j=>`<th>${j}. Schuss</th>`).join('')}<th>Serie</th></tr>`;
+  for(let dg=1; dg<=shown; dg++){
+    const r = resultOf(s.id, dg) || {}; const e = ev.dgs.find(x=>x.dg===dg);
+    h += `<tr class="st ${dg%2===0?'dg2':''}"><td colspan="6">${dg}. Start${ev.best && e && ev.best.dg===dg && ev.dgs.length>1?' ★ zählt':''}</td><td class="tot" data-sdt="${s.id}_${dg}">${e?e.tot:''}</td></tr>`;
+    ['p','d'].forEach(kind => {
+      const sh = r[kind==='p'?'ps':'dsh'] || []; const arr = r[kind] || [];
+      for(let i=0;i<P.n;i++){
+        const row = sh[i] || [];
+        h += `<tr class="${dg%2===0?'dg2':''}"><td class="lb">${kind==='p'?P.pT:P.dT} · ${i+1}. Serie</td>` +
+          [0,1,2,3,4].map(j=>{ const v = row[j]; return `<td><input inputmode="numeric" pattern="[0-9]*" maxlength="2" data-shot="${s.id}" data-dg="${dg}" data-k="${kind}" data-i="${i}" data-j="${j}" value="${v==null?'':v}" class="${v!=null&&v!==''&&+v>10?'bad':''}"></td>`; }).join('') +
+          `<td class="sum" data-ss="${s.id}_${dg}_${kind}_${i}">${arr[i]==null?'':arr[i]}</td></tr>`;
+      }
+      h += `<tr class="sub ${dg%2===0?'dg2':''}"><td class="lb">${kind==='p'?P.pT:P.dT} gesamt</td><td colspan="5"></td><td class="sum" data-sk="${s.id}_${dg}_${kind}">${filled(arr)?sum(arr):''}</td></tr>`;
+    });
+  }
+  h += `</table>`;
+  if(shown < (m.maxDg||2)) h += `<button class="btn sm sec" style="margin-top:6px" data-act="moreDgShot" data-id="${s.id}">+ ${shown+1}. Start (Nachkauf)</button>`;
+  return h;
+}
+function onShotInput(inp){
+  const sid = inp.dataset.shot, dg = +inp.dataset.dg, k = inp.dataset.k, i = +inp.dataset.i, j = +inp.dataset.j;
+  const s = get(sid); const m = get(s.mid); const P = PROG[m.prog];
+  let v = inp.value.replace(/[^0-9]/g,''); if(v !== inp.value) inp.value = v;
+  const id = 'r_'+sid+'_'+dg; const sk = k==='p'?'ps':'dsh';
+  const r = Object.assign({id, t:'result', sid, mid:m.id, dg, p:Array(P.n).fill(null), d:Array(P.n).fill(null)}, get(id)||{});
+  r.p = (r.p||[]).slice(); r.d = (r.d||[]).slice();
+  const shots = (r[sk]||[]).map(x=>x?x.slice():x); while(shots.length < P.n) shots.push(null);
+  const row = shots[i] ? shots[i] : [null,null,null,null,null]; row[j] = v === '' ? null : +v; shots[i] = row; r[sk] = shots;
+  r[k][i] = filled(row) ? sum(row) : null;
+  inp.classList.toggle('bad', v !== '' && +v > 10);
+  put(r);
+  const q = sel => document.querySelector(sel);
+  const c1 = q(`[data-ss="${sid}_${dg}_${k}_${i}"]`); if(c1) c1.textContent = r[k][i]==null ? '' : r[k][i];
+  const c2 = q(`[data-sk="${sid}_${dg}_${k}"]`); if(c2) c2.textContent = filled(r[k]) ? sum(r[k]) : '';
+  const c3 = q(`[data-sdt="${sid}_${dg}"]`); if(c3) c3.textContent = (filled(r.p)||filled(r.d)) ? sum(r.p)+sum(r.d) : '';
+  const ev = evalShooter(s, m); document.querySelectorAll(`[data-tot="${sid}"]`).forEach(e => e.textContent = ev.best ? ev.tot : '–');
+  if(v === '10' || (v.length === 1 && v !== '1')) focusNextShot(inp);
+}
+function focusNextShot(inp){
+  const ins = [...document.querySelectorAll(`input[data-shot="${inp.dataset.shot}"]`)]; const i = ins.indexOf(inp);
+  if(i >= 0 && i < ins.length-1){ ins[i+1].focus(); ins[i+1].select && ins[i+1].select(); }
+}
 function openShooter(id){
   const s = get(id); const m = get(s.mid); const ev = evalShooter(s,m);
   const rk = ranking(m, klOf(s,m)).find(e=>e.s.id===id);
   openModal(`<div class="modal"><div class="box" data-shooter="${id}">
    <div class="row"><h2 class="grow">${esc(s.nach)} ${esc(s.vor)} <span class="badge">${klOf(s,m)}</span></h2><div style="font-size:26px;font-weight:800;color:var(--navy)" data-tot="${id}">${ev.best?ev.tot:'–'}</div></div>
    <p class="mut">${esc(s.verein)} · ${esc(sqLabel(s))}${s.halle?' · Halle '+esc(s.halle):''}${s.stand?' · Stand '+esc(s.stand):''}${rk?` · derzeit ${rk.rank}. Rang in ${klOf(s,m)}`:''}${s.email?' · '+esc(s.email):''}</p>
-   <div class="card">${entryTable(s,m)}</div>
-   <h3>Stammdaten</h3>${shooterForm(s,m)}
+   <div class="row"><h3 class="grow" style="margin:0">Einzelschüsse</h3><span class="mut">Ringe 0–10 je Schuss · nach jedem Schuss springt die Eingabe weiter (bei „1“ erst nach der nächsten Ziffer bzw. Enter)</span></div>
+   <div class="card" style="padding:6px;overflow-x:auto">${shotTable(s,m)}</div>
+   <details><summary style="cursor:pointer;font-weight:600;color:var(--navy);margin:6px 0">Stammdaten bearbeiten</summary>${shooterForm(s,m)}</details>
    <div class="row" style="margin-top:12px"><button class="btn red" data-act="delShooter" data-id="${id}">Schütze löschen</button><span class="grow"></span>
    <button class="btn sec" data-act="closeModal">Schließen</button><button class="btn" data-act="saveShooter" data-id="${id}">Stammdaten speichern</button></div></div></div>`);
 }
@@ -3267,7 +3332,7 @@ function drawQR(){
 
 /* ---------------- Modal ---------------- */
 function openModal(html){ closeModal(); const d = document.createElement('div'); d.id='modalHost'; d.innerHTML = html; document.body.appendChild(d); }
-function closeModal(){ const d = $('#modalHost'); if(d) d.remove(); if(pendingRender){ pendingRender=false; render(); } }
+function closeModal(){ const d = $('#modalHost'); const hadShots = d && d.querySelector('table.shot'); if(d) d.remove(); if(pendingRender || hadShots){ pendingRender=false; render(); } }
 
 /* ---------------- Drucken ---------------- */
 function doPrint(html){
@@ -3361,7 +3426,7 @@ function hallenblatt(m){
   const list = q.list.filter(s => hSel.h === '-' ? !s.halle : s.halle === hSel.h).sort((a,b)=>((+a.stand||99)-(+b.stand||99)));
   const card = s => { const ev = evalShooter(s,m); let t = `<table><tr><th></th>${Array.from({length:P.n},(_,i)=>`<th>${i+1}</th>`).join('')}<th>Σ</th><th>DG</th></tr>`;
     for(let dg=1; dg<=dgN; dg++){ const r = resultOf(s.id,dg)||{}; const e = ev.dgs.find(x=>x.dg===dg);
-      ['p','d'].forEach((k,ki)=>{ const a = r[k]||[]; t += `<tr><td class="l">${ki===0?dg+'. ':''}${k==='p'?P.pT:P.dT}</td>${Array.from({length:P.n},(_,i)=>`<td>${a[i]==null?'':a[i]}</td>`).join('')}<td>${filled(a)?sum(a):''}</td>${ki===0?`<td rowspan="2"><b>${e?e.tot:''}</b></td>`:''}</tr>`; }); }
+      ['p','d'].forEach((k,ki)=>{ const a = r[k]||[]; t += `<tr ${dg%2===0?'style="background:#e8e8e8"':''}><td class="l">${k==='p'?P.pT:P.dT}</td>${Array.from({length:P.n},(_,i)=>`<td>${a[i]==null?'':a[i]}</td>`).join('')}<td>${filled(a)?sum(a):''}</td>${ki===0?`<td rowspan="2"><b>${e?e.tot:''}</b></td>`:''}</tr>`; }); }
     return `<div class="hb"><div class="h"><span>Stand ${esc(s.stand||'–')}</span><span>${esc(s.nach)} ${esc(s.vor)}</span><span>${klOf(s,m)}</span><span class="s">${ev.best?'Max '+ev.tot:''}</span></div><div style="font-size:8pt">${esc(s.verein)}</div>${t}</table></div>`; };
   return pg(`<div class="ll-h"><img src="${IMG.logo}"><div>${esc(m.name)}<div style="font-size:11pt;font-weight:400">${hSel.h==='-'?'ohne Halle':'Halle '+hSel.h} · ${esc(q.label)}</div></div><div class="s">${longDate(m.datum,true)}<br>${P.name}</div></div>
     <div class="hb-grid">${list.map(card).join('')}</div><div class="el-foot"><span>Standaufsicht: ______________________</span><span class="r">Unterschrift</span></div>`);
@@ -3422,6 +3487,7 @@ document.addEventListener('click', async ev => {
       for(let d=1; d<=5; d++){ if(get('r_'+s.id+'_'+d)) delRec('r_'+s.id+'_'+d); } delRec(s.id); closeModal(); render(); break; }
     case 'openShooter': openShooter(el.dataset.id); break;
     case 'klAuto': { const s = get(el.dataset.id); put(Object.assign({}, s, {klMan:false, kl:''})); render(); break; }
+    case 'moreDgShot': { const s0 = get(el.dataset.id); MORE[s0.id] = (MORE[s0.id]||0) + 1; openShooter(s0.id); break; }
     case 'moreDg': {
       const s = get(el.dataset.id); MORE[s.id] = (MORE[s.id]||0) + 1;
       const box = el.closest('.sc') || el.closest('.box'); if(box && box.classList.contains('sc')) box.outerHTML = shooterCard(s, m); else openShooter(s.id); break; }
@@ -3545,6 +3611,7 @@ document.addEventListener('change', async ev => {
 });
 document.addEventListener('input', ev => {
   const el = ev.target;
+  if(el.dataset.shot){ onShotInput(el); return; }
   if(el.dataset.sid){ onScoreInput(el); return; }
   if(el.dataset.act === 'vtSubj'){ vt.subj = el.value; return; }
   if(el.dataset.act === 'vtIntro'){ vt.intro = el.value; return; }
@@ -3552,10 +3619,12 @@ document.addEventListener('input', ev => {
   if(el.dataset.act === 'tnFilter'){ tnFilter = el.value; clearTimeout(window._tf); window._tf = setTimeout(()=>{ render(); const i = document.querySelector('[data-act=tnFilter]'); if(i){ i.focus(); i.setSelectionRange(i.value.length,i.value.length); } }, 250); }
 });
 document.addEventListener('keydown', ev => {
-  const el = ev.target; if(!el.dataset || !el.dataset.sid) return;
+  const el = ev.target; if(!el.dataset) return;
+  if(el.dataset.shot && ev.key === 'Enter'){ ev.preventDefault(); focusNextShot(el); return; }
+  if(!el.dataset.sid) return;
   if(ev.key === 'Enter'){ ev.preventDefault(); focusNext(el); }
 });
-document.addEventListener('focusin', ev => { const el = ev.target; if(el.dataset && el.dataset.sid && el.select) setTimeout(()=>el.select(), 0); });
+document.addEventListener('focusin', ev => { const el = ev.target; if(el.dataset && (el.dataset.sid || el.dataset.shot) && el.select){ const v0 = el.value; if(v0) setTimeout(()=>{ if(document.activeElement === el && el.value === v0) el.select(); }, 0); } });
 
 /* ---------------- Start ---------------- */
 (async function start(){
