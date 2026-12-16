@@ -2541,7 +2541,7 @@ var qrcode = function() {
    Eine Datei, läuft offline im Browser. Abgleich über die
    SGKP-Station (Windows) im WLAN.
    ========================================================= */
-const VERSION = '1.1.9';
+const VERSION = '1.2.0';
 const PROG = {
   halb:  {name:'Halbprogramm', n:3, pT:'150"', dT:'20"', max:300, desc:'3×5 Schuss in 150 s + 3×5 Schuss in 20 s'},
   voll:  {name:'Vollprogramm', n:6, pT:'150"', dT:'20"', max:600, desc:'6×5 Schuss in 150 s + 6×5 Schuss in 20 s'},
@@ -2898,30 +2898,32 @@ function showImportResult(m, r){
 /* ---------------- Ansicht: Kassa ---------------- */
 let kaFilter = '', kaOnlyOpen = false;
 function hallCount(m, s, h){ return shootersOf(m.id).filter(o => sqKey(o) === sqKey(s) && o.halle === h).length; }
+function kaByTime(){ return LOCAL.kaSort === 'zeit'; }
 function vKassa(m){
   const sh = shootersOf(m.id).filter(s => !s.ak || true);
   const f = norm(kaFilter);
   const list = sh.filter(s => (!f || norm(s.nach+' '+s.vor+' '+s.verein).includes(f)) && (!kaOnlyOpen || !s.paid))
-    .sort((a,b)=>coll.compare(a.nach,b.nach)||coll.compare(a.vor,b.vor));
+    .sort((a,b)=>(kaByTime() ? sqKey(a).localeCompare(sqKey(b)) : 0) || coll.compare(a.nach,b.nach)||coll.compare(a.vor,b.vor));
   const paid = sh.filter(s=>s.paid), starts = paid.reduce((x,s)=>x+(+s.starts||1),0);
   const fee = +m.startgeld || 0;
   return `<div class="card"><div class="row"><h2 class="grow">Kassa</h2>
      <label class="f">Startgeld je Start (€)<input type="number" step="0.5" data-act="setFee" value="${fee||''}" style="width:110px" placeholder="optional"></label></div>
    <div class="kpi" style="margin:4px 0 10px"><div><b>${paid.length} / ${sh.length}</b>bezahlt</div><div><b>${starts}</b>Starts bezahlt</div>${fee?`<div><b>${(starts*fee).toLocaleString('de-AT',{style:'currency',currency:'EUR'})}</b>Summe</div>`:''}</div>
    <div class="row"><input id="kaSearch" placeholder="Schützen suchen (Name tippen)…" value="${esc(kaFilter)}" data-act="kaFilter" class="grow" style="font-size:20px;min-height:48px">
+     <span class="seg" title="Reihung"><button class="btn ${kaByTime()?'sec':''}" data-act="kaSort" data-v="alpha">A–Z</button><button class="btn ${kaByTime()?'':'sec'}" data-act="kaSort" data-v="zeit">nach Startzeit</button></span>
      <label class="chk"><input type="checkbox" data-act="kaOpen" ${kaOnlyOpen?'checked':''}> nur offene</label>
      <button class="btn sec" data-act="addShooter">+ Nachmeldung</button></div></div>
   <div class="card" style="padding:4px"><div class="scroll" style="max-height:none"><table class="t ka">
-   <tr><th>Name</th><th>Kl.</th><th>Startzeit</th><th class="c">Starts</th><th class="c">bezahlt</th><th class="c">Halle</th><th class="c">Stand</th></tr>
-   ${list.map(s => { const n = +s.starts || 1; const q = sqKey(s);
+   <tr><th>Name</th><th>Kl.</th><th>Startzeit</th><th class="c">Starts</th><th class="c">bezahlt</th><th class="c">Halle</th></tr>
+   ${list.map((s,i) => { const n = +s.starts || 1; const q = sqKey(s);
+     const grp = kaByTime() && (i===0 || sqKey(list[i-1]) !== q) ? `<tr class="grp"><td colspan="6">${esc(sqLabel(s))} · ${list.filter(o=>sqKey(o)===q).length} Schützen</td></tr>` : '';
      const h3 = hallCount(m,s,'3'), h4 = hallCount(m,s,'4');
-     return `<tr style="${s.paid?'background:#eaf7ef':''}">
+     return grp + `<tr style="${s.paid?'background:#eaf7ef':''}">
       <td><span class="link" data-act="openShooter" data-id="${s.id}" style="font-size:17px"><b>${esc(s.nach)}</b> ${esc(s.vor)}</span><div class="mut">${esc(clubShort(s.verein))}</div></td>
       <td>${klOf(s,m)}</td><td class="mut">${esc(sqShort(s))}</td>
       <td class="c"><span class="seg">${[1,2].map(k=>`<button class="btn sm ${n===k?'':'sec'}" data-act="setStarts" data-id="${s.id}" data-n="${k}">${k}</button>`).join('')}</span></td>
       <td class="c"><input type="checkbox" class="big" data-act="setPaid" data-id="${s.id}" ${s.paid?'checked':''}></td>
-      <td class="c"><span class="seg">${['3','4'].map(h=>`<button class="btn sm ${s.halle===h?'':'sec'}" data-act="setHalleBtn" data-id="${s.id}" data-h="${h}" title="${h==='3'?h3:h4}/6 belegt">${h}<small style="opacity:.7"> ${h==='3'?h3:h4}/6</small></button>`).join('')}</span></td>
-      <td class="c"><select data-act="setStand" data-id="${s.id}"><option value="">–</option>${[1,2,3,4,5,6].map(k=>`<option ${String(s.stand)===String(k)?'selected':''}>${k}</option>`).join('')}</select></td></tr>`; }).join('') || `<tr><td colspan="7" class="empty">Kein Treffer – „+ Nachmeldung“ legt den Schützen neu an.</td></tr>`}
+      <td class="c"><span class="seg">${['3','4'].map(h=>`<button class="btn sm ${s.halle===h?'':'sec'}" data-act="setHalleBtn" data-id="${s.id}" data-h="${h}" title="${h==='3'?h3:h4}/6 belegt">${h}<small style="opacity:.7"> ${h==='3'?h3:h4}/6</small></button>`).join('')}</span></td></tr>`; }).join('') || `<tr><td colspan="6" class="empty">Kein Treffer – „+ Nachmeldung“ legt den Schützen neu an.</td></tr>`}
   </table></div></div>`;
 }
 function freeStand(m, s, h){ const used = new Set(shootersOf(m.id).filter(o=>o.id!==s.id && sqKey(o)===sqKey(s) && o.halle===h).map(o=>+o.stand).filter(Boolean)); for(let i=1;i<=6;i++) if(!used.has(i)) return String(i); return ''; }
@@ -3568,6 +3570,7 @@ document.addEventListener('click', async ev => {
     case 'editMatch': openModal(matchForm(get(el.dataset.id))); break;
     case 'openMatch': LOCAL.cur = el.dataset.id; saveLocal(); go('teilnehmer'); break;
     case 'closeModal': closeModal(); break;
+    case 'kaSort': LOCAL.kaSort = el.dataset.v; saveLocal(); render(); break;
     case 'slotAdd': openSlotPicker(el.dataset.st); break;
     case 'slotTake': { const sh2 = get(el.dataset.id); const m2 = curMatch();
       const clash = shootersOf(m2.id).find(o=>o.id!==sh2.id && sqKey(o)===hSel.sq && o.halle===hSel.h && String(o.stand)===slotPick.st);
