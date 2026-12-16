@@ -2539,7 +2539,7 @@ var qrcode = function() {
    Eine Datei, läuft offline im Browser. Abgleich über die
    SGKP-Station (Windows) im WLAN.
    ========================================================= */
-const VERSION = '1.1.6';
+const VERSION = '1.1.7';
 const PROG = {
   halb:  {name:'Halbprogramm', n:3, pT:'150"', dT:'20"', max:300, desc:'3×5 Schuss in 150 s + 3×5 Schuss in 20 s'},
   voll:  {name:'Vollprogramm', n:6, pT:'150"', dT:'20"', max:600, desc:'6×5 Schuss in 150 s + 6×5 Schuss in 20 s'},
@@ -2601,6 +2601,8 @@ function longDate(iso,withDay){ if(!iso) return ''; const d=new Date(iso+'T12:00
 const yearOf = iso => (iso||'').slice(0,4);
 function clubShort(v){ const s=settings(); if(!v) return ''; if(s.vereine[v]!=null && s.vereine[v]!=='') return s.vereine[v]; return v; }
 function isHomeShooter(s){ const mm = memberOf(s); return !!(mm && mm.m) || isHome(s.verein); }
+/* Start zählt für den Verein: für SSVK angetreten, oder ohne Vereinsangabe und Mitglied */
+function isHomeStart(s){ if(isHome(s.verein)) return true; if(String(s.verein||'').trim()) return false; const mm = memberOf(s); return !!(mm && mm.m); }
 function isHome(v){ try{ return new RegExp(settings().heim,'i').test(v||''); }catch(e){ return /kellerberg/i.test(v||''); } }
 const sum = a => (a||[]).reduce((x,y)=>x+(+y||0),0);
 const filled = a => (a||[]).filter(v=>v!==null && v!=='' && v!==undefined).length;
@@ -2705,8 +2707,11 @@ function evalShooter(s, m){
   dgs.forEach(x => { if(!best || cmpDg(x,best) < 0) best = x; });
   return {s, dgs, best, tot: best ? best.tot : null};
 }
+function tieMode(){ const st = get('settings'); return (st && st.tie) || 'serie'; }
+function tieDigits(dgObj){ return (dgObj.ds||[]).slice(-3).reverse().join(' '); }
 function cmpDg(a,b){
   if(b.tot !== a.tot) return b.tot - a.tot;
+  if(tieMode() === 'serie'){ for(let i=a.ds.length-1; i>=0; i--){ const x=a.ds[i]||0, y=b.ds[i]||0; if(x!==y) return y-x; } return 0; }
   for(let i=a.ds.length; i>0; i-=2){ const sa=(a.ds[i-1]||0)+(i>=2?(a.ds[i-2]||0):0), sb=(b.ds[i-1]||0)+(i>=2?(b.ds[i-2]||0):0); if(sa!==sb) return sb-sa; }
   return 0;
 }
@@ -3182,9 +3187,9 @@ function vErgebnisse(m){
   <div class="scroll"><table class="t"><tr><th class="c">Rang</th><th>Name</th><th>Vorname</th><th>Verein</th><th class="c">Klasse</th>${Array.from({length:dg},()=>`<th class="n">${P.pT}</th><th class="n">${P.dT}</th>`).join('')}<th>Max</th></tr>
   ${list.map(e => `<tr ${e.out?'style="color:#a11"':''}><td class="c"><b>${e.rank}</b></td><td><span class="link" data-act="openShooter" data-id="${e.s.id}">${esc(e.s.nach)}</span></td><td>${esc(e.s.vor)}</td><td>${esc(clubShort(e.s.verein))}</td><td class="c">${e.kl}</td>
     ${Array.from({length:dg},(_,i)=>{ const d = e.dgs.find(x=>x.dg===i+1); return `<td class="n">${d?d.p:0}</td><td class="n">${d?d.d:0}</td>`; }).join('')}
-    <td>${e.out ? `<b>${e.s.status}</b> <small>${esc(e.s.statusNote||STATUS[e.s.status])}</small>` : `<b>${e.tot}</b> ${ties[e.tot]>1?`<small class="mut">${e.best.ds.join(' ')}</small>`:''}`}</td></tr>`).join('')}
+    <td>${e.out ? `<b>${e.s.status}</b> <small>${esc(e.s.statusNote||STATUS[e.s.status])}</small>` : `<b>${e.tot}</b> ${ties[e.tot]>1?`<small class="mut">${tieDigits(e.best)}</small>`:''}`}</td></tr>`).join('')}
   </table></div>
-  <p class="mut">Ringgleichheit (ÖSB-Regel 8.2.1): Es entscheidet im besten Durchgang die Summe der beiden letzten ${P.dT}-Serien, dann die beiden davor usw., danach der nächstbeste Durchgang. Die kleinen Zahlen zeigen die ${P.dT}-Serien bei Ringgleichheit.</p></div>`;
+  <p class="mut">Ringgleichheit: ${tieMode()==='serie' ? `im besten Durchgang entscheidet die letzte ${P.dT}-Serie, dann die vorletzte usw. (wie die bisherigen Ergebnislisten)` : `im besten Durchgang entscheidet die Summe der beiden letzten ${P.dT}-Serien, dann die beiden davor usw. (ÖSB 8.2.1)`}, danach der nächstbeste Durchgang. Die kleinen Zahlen zeigen die letzten ${P.dT}-Serien, die letzte zuerst. Einstellbar unter „Abgleich &amp; Einstellungen“.</p></div>`;
 }
 
 /* ---------------- Ansicht: Urkunden ---------------- */
@@ -3215,7 +3220,7 @@ function vListen(m){
 
 /* ---------------- Ansicht: Jahreswertung ---------------- */
 let jw = {year:'', home:true};
-function personKey(s){ return norm(s.nach)+'|'+norm(s.vor); }
+function personKey(s){ const mm = memberOf(s); if(mm && mm.m && mm.m.nr) return 'M'+mm.m.nr; return norm(s.nach)+'|'+norm(s.vor); }
 function jwData(){
   const years = [...new Set(matches().map(m=>yearOf(m.datum)).filter(Boolean))].sort().reverse();
   if(!jw.year || !years.includes(jw.year)) jw.year = years[0] || String(new Date().getFullYear());
@@ -3232,7 +3237,7 @@ function jwData(){
   const ms = msY.slice().sort((a,b)=>a.datum.localeCompare(b.datum));
   const people = {}; const dgMax = {};
   ms.forEach(m => { dgMax[m.id] = 1; shootersOf(m.id).forEach(s => {
-    if(s.ak || s.status) return; if(jw.home && !isHomeShooter(s)) return;
+    if(s.ak || s.status) return; if(jw.home && !isHomeStart(s)) return;
     const ev = evalShooter(s,m); const k = personKey(s);
     const p = people[k] = people[k] || {k, nach:s.nach, vor:s.vor, verein:s.verein, res:{}, klLast:'', dLast:'9999'};
     if(m.datum < p.dLast){ p.klLast = klOf(s,m); p.dLast = m.datum; p.nach = s.nach; p.vor = s.vor; }
@@ -3248,8 +3253,11 @@ function jwData(){
     p.man = !!sel.sel[p.k];
     p.sum = p.sel.reduce((x,id)=>x+p.res[id],0); p.cnt = ids.length;
     p.sorted = p.sel.map(id=>p.res[id]).sort((a,b)=>b-a);
+    p.full = Object.keys(PROG).every(pk => ids.filter(id=>progOf[id]===pk).length >= nP[pk]) && Object.keys(PROG).some(pk=>nP[pk]>0);
   });
-  return {years, ms, cols, people:Object.values(people), sel, nP, cnt};
+  const full = !!sel.full; const view = sel.view || 'kl';
+  let pl = Object.values(people); if(full) pl = pl.filter(p => p.full);
+  return {years, ms, cols, people:pl, all:Object.values(people).length, sel, nP, cnt, full, view};
 }
 function jwHead(d){
   const r1 = d.ms.map(m=>{ const n = d.cols.filter(c=>c.m.id===m.id).length; return `<th class="c jm" colspan="${n}" title="${esc(m.name)}">${deDate(m.datum).slice(0,6)}<br><span class="mut">${PROG[m.prog].name}${d.nP[m.prog]?'':' (zählt nicht)'}</span></th>`; }).join('');
@@ -3258,17 +3266,17 @@ function jwHead(d){
 }
 function jwRule(d){ const l = Object.keys(PROG).filter(k=>d.nP[k]>0).map(k=>`${PROG[k].name}: beste ${d.nP[k]}`); return l.length ? l.join(' · ') : 'kein Bewerb gewählt'; }
 function jwRank(people, kl){
-  const l = people.filter(p => p.kl === kl && p.sel.length).sort((a,b)=> b.sum-a.sum || b.sel.length-a.sel.length || cmpArr(a.sorted,b.sorted) || coll.compare(a.nach,b.nach));
-  l.forEach((p,i)=>p.rank=i+1); return l;
+  const l = people.filter(p => (kl === 'G' || p.kl === kl) && p.sel.length).sort((a,b)=> b.sum-a.sum || coll.compare(a.nach,b.nach) || coll.compare(a.vor,b.vor));
+  l.forEach((p,i)=>p.rank = (i && l[i-1].sum === p.sum) ? l[i-1].rank : i+1); return l;
 }
 function cmpArr(a,b){ for(let i=0;i<Math.max(a.length,b.length);i++){ if((b[i]||0)!==(a[i]||0)) return (b[i]||0)-(a[i]||0); } return 0; }
 function vJahr(){
   const d = jwData();
   const hh = jwHead(d);
   const head = `<tr><th class="c" rowspan="2">Rang</th><th rowspan="2">Name</th><th rowspan="2">Vorname</th><th rowspan="2">Klasse</th>${hh.r1}<th class="c" rowspan="2">gezählt</th><th class="n" rowspan="2">Summe</th></tr><tr>${hh.r2}</tr>`;
-  const blocks = KL.map(kl => { const l = jwRank(d.people, kl); const noSel = d.people.filter(p=>p.kl===kl && !p.sel.length);
+  const blocks = (d.view==='ges' ? ['G'] : d.view==='beide' ? ['G',...KL] : KL).map(kl => { const l = jwRank(d.people, kl); const noSel = d.people.filter(p=>(kl==='G'||p.kl===kl) && !p.sel.length);
     if(!l.length && !noSel.length) return '';
-    return `<div class="card"><h3>${KL_NAME[kl]}</h3><div class="scroll"><table class="t">${head}
+    return `<div class="card"><h3>${kl==='G'?'Gesamtwertung':KL_NAME[kl]}</h3><div class="scroll"><table class="t">${head}
     ${l.concat(noSel).map(p=>`<tr><td class="c"><b>${p.rank&&p.sel.length?p.rank:''}</b></td><td>${esc(p.nach)}</td><td>${esc(p.vor)}</td>
       <td><select data-act="jwKl" data-k="${esc(p.k)}">${KL.map(k=>`<option ${k===p.kl?'selected':''}>${k}</option>`).join('')}</select></td>
       ${d.cols.map(c=>{ const v = p.res[c.key]; const cl = (c.dg===1?'ys ':'') + (c.dg>1?'y2 ':''); return v==null?`<td class="yc none ${cl}">–</td>`:`<td class="yc ${cl}${p.sel.includes(c.key)?'sel':''}" data-act="jwT" data-k="${esc(p.k)}" data-m="${c.key}">${v}</td>`; }).join('')}
@@ -3277,11 +3285,13 @@ function vJahr(){
   const progRows = Object.entries(PROG).map(([k,P]) => `<tr><td><b>${P.name}</b></td><td class="mut">${d.cnt[k]} Bewerb${d.cnt[k]===1?'':'e'} in ${esc(jw.year)}</td>
      <td><select data-act="jwN" data-p="${k}" title="${P.name} – gezählte Ergebnisse">${[0,1,2,3,4,5,6,7,8,9].map(n=>`<option value="${n}" ${n===d.nP[k]?'selected':''}>${n===0?'0 – nicht zählen':n===1?'1 Ergebnis':n+' Ergebnisse'}</option>`).join('')}</select></td></tr>`).join('');
   return `<div class="card"><div class="row"><h2 class="grow">Jahreswertung</h2>
-   <label class="chk"><input type="checkbox" data-act="jwHome" ${jw.home?'checked':''}> nur SSV Kellerberg</label>
+   <label class="f">Wertung<select data-act="jwView"><option value="kl" ${d.view==='kl'?'selected':''}>nach Klassen</option><option value="ges" ${d.view==='ges'?'selected':''}>Gesamt</option><option value="beide" ${d.view==='beide'?'selected':''}>Gesamt + Klassen</option></select></label>
+   <label class="chk"><input type="checkbox" data-act="jwFull" ${d.full?'checked':''}> nur vollständige Wertungen</label>
+   <label class="chk" title="nur Starts, bei denen für den SSV Kellerberg angetreten wurde"><input type="checkbox" data-act="jwHome" ${jw.home?'checked':''}> nur SSV Kellerberg</label>
    <button class="btn" data-act="printJw">Jahreswertung drucken</button></div>
    <div class="jwsel"><label class="f">Jahr<select data-act="jwYear">${(d.years.length?d.years:[jw.year]).map(y=>`<option ${y===jw.year?'selected':''}>${y}</option>`).join('')}</select></label>
    <table class="jwp"><tr><th>Bewerb</th><th></th><th>gezählte Ergebnisse</th></tr>${progRows}</table></div>
-   <p class="mut">Gezählt werden je Bewerbsart die besten Ergebnisse laut Auswahl (${esc(jwRule(d))}); die Summe ergibt die Jahreswertung. Grün = zählt. Ein Tipp auf ein Ergebnis nimmt es dazu oder heraus; ↺ setzt wieder auf die automatische Auswahl. Die Klasse ist die aus dem ersten Bewerb des Jahres und lässt sich hier ändern.</p></div>
+   <p class="mut">Gezählt werden je Bewerbsart die besten Ergebnisse laut Auswahl (${esc(jwRule(d))}); die Summe ergibt die Jahreswertung. „nur vollständige Wertungen“ zeigt nur Schützen, die von jeder Bewerbsart genug Ergebnisse haben${d.full?` (${d.people.length} von ${d.all})`:''}. Gleiche Summe = gleicher Rang. Grün = zählt. Ein Tipp auf ein Ergebnis nimmt es dazu oder heraus; ↺ setzt wieder auf die automatische Auswahl. Die Klasse ist die aus dem ersten Bewerb des Jahres und lässt sich hier ändern.</p></div>
    ${blocks || '<div class="card empty">Für diese Auswahl gibt es noch keine Ergebnisse.</div>'}`;
 }
 function jwSave(fn){ const d = jwData(); const s = JSON.parse(JSON.stringify(d.sel)); fn(s, d); put(s); render(); }
@@ -3384,7 +3394,7 @@ function vRegeln(){
    <table class="t" style="max-width:820px">
     <tr><td><b>Klassen</b></td><td>Alter, das im Kalenderjahr erreicht wird – gilt das ganze Jahr. A bis 49, S1 50–59, S2 60–69, S3 70–76, S4 ab 77 (Regel 2.1). Frauen: Vereinsklasse F.</td></tr>
     <tr><td><b>Höhere Klasse</b></td><td>Senioren dürfen auf eigenen Wunsch in einer jüngeren Klasse starten (Regel 2.1.7) – in „Teilnehmer &amp; Einteilung“ von Hand umstellen.</td></tr>
-    <tr><td><b>Ringgleichheit</b></td><td>Summe der beiden letzten 20"-Serien, dann der beiden davor usw. (Regel 8.2.1).</td></tr>
+    <tr><td><b>Ringgleichheit</b></td><td>ÖSB 8.2.1: Summe der beiden letzten 20"-Serien, dann der beiden davor usw. In SGKP einstellbar; Vorgabe ist „Serie für Serie ab der letzten“ wie in den bisherigen Ergebnislisten.</td></tr>
     <tr><td><b>Programme</b></td><td>Halbprogramm 3×5 Schuss 150 s + 3×5 Schuss 20 s · Vollprogramm 6×5 + 6×5 · Wende 3×5 Schuss 150 s + 3×5 Schuss im 7-s-Intervall (Vereinsbewerb).</td></tr>
    </table></div>
    ${R0 && R0.pages.length ? `<div class="card" style="padding:6px">${R0.pages.map((src,i)=>`<img src="${src}" alt="Seite ${i+1}" style="width:100%;max-width:900px;display:block;margin:0 auto 8px;border:1px solid var(--line)">`).join('')}</div>`
@@ -3411,6 +3421,7 @@ function vAbgleich(){
    <div class="row"><label class="btn sec" style="display:inline-flex;align-items:center">Mitgliederliste laden (.csv / .xlsx)<input type="file" accept=".csv,.xlsx,.xls" data-act="importMembers" style="display:none"></label>
    ${get('members')?`<span class="mut">Stand ${new Date(get('members').u).toLocaleDateString('de-AT')}</span>`:''}</div>
    <label class="f" style="margin-top:8px;max-width:420px">Alter für die Klasse<select data-act="setStichtag"><option value="jahr" ${stich()==='jahr'?'selected':''}>ÖSB: Alter, das im Kalenderjahr erreicht wird (gilt das ganze Jahr)</option><option value="erster" ${stich()==='erster'?'selected':''}>Alter am ersten Bewerb des Jahres</option><option value="tag" ${stich()==='tag'?'selected':''}>Alter am jeweiligen Bewerbstag</option></select></label>
+   <label class="f" style="margin-top:8px;max-width:420px">Reihung bei Ringgleichheit<select data-act="setTie"><option value="serie" ${tieMode()==='serie'?'selected':''}>Serie für Serie ab der letzten 20"-Serie (wie die bisherigen Ergebnislisten)</option><option value="oesb" ${tieMode()==='oesb'?'selected':''}>ÖSB 8.2.1: Summe der beiden letzten 20"-Serien, dann die beiden davor</option></select></label>
    <p class="mut">Gespeichert werden nur Mitgliedsnummer, Name, Geschlecht und Geburtsdatum (keine E-Mail, kein Telefon). Damit wird die Klasse nach ÖSB-Regelwerk automatisch bestimmt (Alter im Kalenderjahr, gilt das ganze Jahr): A bis 49, S1 50–59, S2 60–69, S3 70–76, S4 ab 77, Frauen F. Die Jahreswertung erkennt so auch die Vereinsmitglieder. Wer freiwillig in einer anderen Klasse startet, wird in der Teilnehmerliste von Hand umgestellt.</p></div>
   <div class="card"><h2>Datensicherung</h2><div class="row">
    <button class="btn sec" data-act="export">Alle Daten exportieren (.json)</button>
@@ -3469,7 +3480,7 @@ function ergListe(m, kl){
     const rows = chunks[p];
     out += pg(`${head(p)}<table class="el">${th}${rows.map(e=>`<tr><td class="rk">${e.rank}</td><td style="max-width:32mm">${esc(e.s.nach)}</td><td style="max-width:26mm">${esc(e.s.vor)}</td><td style="max-width:24mm">${esc(clubShort(e.s.verein))}</td><td class="c">${e.kl}</td>
       ${Array.from({length:dg},(_,i)=>{ const d=e.dgs.find(x=>x.dg===i+1); return `<td class="n">${d?d.p:0}</td><td class="n">${d?d.d:0}</td>`; }).join('')}
-      <td class="mx">${e.out ? e.s.status : e.tot + (ties[e.tot]>1?`<small>${e.best.ds.join(' ')}</small>`:'')}</td></tr>`).join('')}</table>
+      <td class="mx">${e.out ? e.s.status : e.tot + (ties[e.tot]>1?`<small>${tieDigits(e.best)}</small>`:'')}</td></tr>`).join('')}</table>
       ${p===pages-1 && !sigOwn ? `<img class="sig" src="${IMG.sig}">` : ''}${foot(p)}`);
   }
   if(sigOwn) out += pg(`<img class="sig" src="${IMG.sig}">${foot(pages)}`);
@@ -3529,15 +3540,16 @@ function hallenblatt(m){
 }
 function jwPrint(){
   const d = jwData(); let out = '';
-  KL.forEach(kl => { const l = jwRank(d.people, kl); if(!l.length) return;
+  (d.view==='ges' ? ['G'] : d.view==='beide' ? ['G',...KL] : KL).forEach(kl => { const lAll = jwRank(d.people, kl); if(!lAll.length) return;
+    const PER = 38; for(let o=0; o<lAll.length; o+=PER){ const l = lAll.slice(o, o+PER); const last = o+PER >= lAll.length;
     out += pg(`<div class="el-band">SSVK Sportschützenverein Kellerberg<span class="z">ZVR: 554882883</span></div>
       <div class="el-sub"><span>Jahreswertung ${jw.year}</span><span class="r">${esc(jwRule(d))}</span></div>
-      <div class="el-prog">${KL_NAME[kl]}</div>
+      <div class="el-prog">${kl==='G'?'Gesamtwertung':KL_NAME[kl]}</div>
       <table class="el"><tr><th style="text-align:center" rowspan="2">Rang</th><th rowspan="2">Name</th><th rowspan="2">Vorname</th>${d.ms.map(m=>`<th class="c" style="text-align:center;font-size:7.5pt" colspan="${d.cols.filter(c=>c.m.id===m.id).length}">${deDate(m.datum).slice(0,6)} ${PROG[m.prog].name.slice(0,5)}.</th>`).join('')}<th class="c" rowspan="2">Anz.</th><th class="n" rowspan="2">Summe</th></tr>
       <tr>${d.cols.map(c=>`<th class="c" style="text-align:center;font-size:7pt">${c.dg}.</th>`).join('')}</tr>
       ${l.map(p=>`<tr><td class="rk">${p.rank}</td><td>${esc(p.nach)}</td><td>${esc(p.vor)}</td>${d.cols.map(c=>{ const v=p.res[c.key]; const on = p.sel.includes(c.key); return `<td class="n" style="text-align:center;${on?'font-weight:700;background:#d9f2e2':'color:#888'}">${v==null?'':v}</td>`; }).join('')}<td class="c">${p.sel.length}</td><td class="n" style="font-weight:700;font-size:10.5pt">${p.sum}</td></tr>`).join('')}</table>
-      <p style="font-size:8pt;margin-top:3mm">Grün/fett = gewertetes Ergebnis; je Bewerb alle Starts.</p><img class="sig" src="${IMG.sig}">
-      <div class="el-foot"><span>Stand ${new Date().toLocaleDateString('de-AT')}</span><span class="r">${KL_NAME[kl]}</span></div>`);
+      ${last?`<p style="font-size:8pt;margin-top:3mm">Grün/fett = gewertetes Ergebnis; je Bewerb alle Starts. Gleiche Summe = gleicher Rang.</p><img class="sig" src="${IMG.sig}">`:''}
+      <div class="el-foot"><span>Stand ${new Date().toLocaleDateString('de-AT')}</span><span class="r">${kl==='G'?'Gesamtwertung':KL_NAME[kl]}${lAll.length>PER?` · Seite ${o/PER+1} von ${Math.ceil(lAll.length/PER)}`:''}</span></div>`); }
   });
   return out;
 }
@@ -3673,6 +3685,7 @@ document.addEventListener('change', async ev => {
     case 'setVerein': { const s0 = settings(); s0.vereine[el.dataset.v] = el.value.trim(); put(s0); break; }
     case 'setUrk': { const s0 = settings(); s0.urk[el.dataset.k] = el.value.trim() || KL_URK_DEF[el.dataset.k]; put(s0); break; }
     case 'setStichtag': { const s0 = settings(); s0.stichtag = el.value; put(s0); render(); break; }
+    case 'setTie': { const s0 = settings(); s0.tie = el.value; put(s0); render(); break; }
     case 'setHeim': { const s0 = settings(); s0.heim = el.value.trim() || 'kellerberg|ssvk'; put(s0); break; }
     case 'moveSq': { if(!el.value) break; const q = squadsOf(m.id).find(o=>o.key===el.value);
       const n = moveToSquad(sh, el.value);
@@ -3685,6 +3698,8 @@ document.addEventListener('change', async ev => {
     case 'jwYear': jw.year = el.value; render(); break;
     case 'jwN': jwSave((s,d) => { s.n = Object.assign({}, d.nP, {[el.dataset.p]: +el.value}); s.sel = {}; }); break;
     case 'jwHome': jw.home = el.checked; render(); break;
+    case 'jwFull': jwSave(s => { s.full = el.checked; }); break;
+    case 'jwView': jwSave(s => { s.view = el.value; }); break;
     case 'jwKl': jwSave(s => { s.kl[el.dataset.k] = el.value; }); break;
     case 'importNew': case 'importCur': {
       const f = el.files[0]; if(!f) return;
