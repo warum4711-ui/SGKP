@@ -4,7 +4,7 @@
    Eine Datei, läuft offline im Browser. Abgleich über die
    SGKP-Station (Windows) im WLAN.
    ========================================================= */
-const VERSION = '1.1.3';
+const VERSION = '1.1.4';
 const PROG = {
   halb:  {name:'Halbprogramm', n:3, pT:'150"', dT:'20"', max:300, desc:'3×5 Schuss in 150 s + 3×5 Schuss in 20 s'},
   voll:  {name:'Vollprogramm', n:6, pT:'150"', dT:'20"', max:600, desc:'6×5 Schuss in 150 s + 6×5 Schuss in 20 s'},
@@ -235,7 +235,7 @@ setInterval(()=>{ if(stationURL() && !document.hidden) doSync(); }, 6000);
 
 /* ---------------- Render-Gerüst ---------------- */
 const VIEWS = [
-  ['bewerbe','Bewerbe'],['kassa','Kassa'],['teilnehmer','Teilnehmer & Einteilung'],['listen','Teilnehmerlisten'],['halle','Halle / Eingabe'],
+  ['bewerbe','Bewerbe'],['kassa','Kassa'],['teilnehmer','Teilnehmer & Einteilung'],['listen','Teilnehmerlisten'],['halle','Eingabe'],
   ['ergebnisse','Ergebnisse'],['urkunden','Urkunden'],['jahr','Jahreswertung'],['verteiler','Verteiler'],['regeln','Regeln'],['abgleich','Abgleich & Einstellungen']
 ];
 const NEED_MATCH = ['verteiler','kassa','teilnehmer','listen','halle','ergebnisse','urkunden'];
@@ -247,6 +247,7 @@ function render(){
   const fn = {bewerbe:vBewerbe, kassa:vKassa, teilnehmer:vTeilnehmer, listen:vListen, halle:vHalle, ergebnisse:vErgebnisse, urkunden:vUrkunden, jahr:vJahr, verteiler:vVerteiler, regeln:vRegeln, abgleich:vAbgleich}[LOCAL.view];
   $('#main').innerHTML = fn(m);
   if(LOCAL.view === 'abgleich') drawQR();
+  if(LOCAL.view === 'halle') fitSlots();
   setSync(syncState);
 }
 function softRender(){
@@ -519,14 +520,60 @@ function vHalle(m){
     ${list.length>6?`<p class="badge warn" style="margin-top:8px">Achtung: ${list.length} Schützen in dieser Halle – maximal 6 Stände.</p>`:''}
     ${ohne && hSel.h!=='-' ?`<p class="mut">${ohne} Schütze(n) dieses Squads sind noch keiner Halle zugeteilt.</p>`:''}
   </div>
-  ${list.length ? `<div class="grid6">${list.map(s=>shooterCard(s,m)).join('')}</div>` : `<div class="card empty">In dieser Halle ist für diesen Squad niemand eingeteilt.</div>`}`;
+  ${hSel.h === '-' ? (list.length ? `<div class="grid6">${list.map(s=>shooterCard(s,m,sqs)).join('')}</div>` : `<div class="card empty">Alle Schützen dieses Squads sind einer Halle zugeteilt.</div>`)
+    : `<div class="grid6">${hallSlots(list).map(x => x.s ? shooterCard(x.s,m,sqs) : emptySlot(x.st)).join('')}</div>`}`;
 }
-function shooterCard(s, m){
+function fitSlots(){ const c = document.querySelector('.grid6 .sc:not(.slot)'); const h = c ? c.offsetHeight : 0; if(h > 120) document.querySelectorAll('.grid6 .sc.slot').forEach(e => e.style.minHeight = h + 'px'); }
+window.addEventListener('resize', () => { if(LOCAL.view === 'halle') fitSlots(); });
+/* Belegung 1–6: Schützen mit Standnummer an ihren Platz, ohne Nummer in die Lücken, Rest = freie Felder */
+function hallSlots(list){
+  if(list.length >= 6) return list.map(s=>({s}));
+  const pos = Array(6).fill(null); const rest = [];
+  list.forEach(s => { const k = +s.stand; if(k>=1 && k<=6 && !pos[k-1]) pos[k-1] = s; else rest.push(s); });
+  for(let i=0;i<6 && rest.length;i++) if(!pos[i]) pos[i] = rest.shift();
+  return pos.map((s,i) => s ? {s} : {st:i+1});
+}
+function emptySlot(st){
+  return `<div class="sc slot"><button class="slotbtn" data-act="slotAdd" data-st="${st}" title="Schützen auf Stand ${st} setzen"><span class="plus">+</span><span>Stand ${st} frei – Schützen auswählen</span></button></div>`;
+}
+let slotPick = {st:'', f:''};
+function openSlotPicker(st){ slotPick = {st:String(st), f:''}; drawSlotPicker(); if(!TOUCH_PICKER) setTimeout(()=>{ const i=$("#slotSearch"); if(i) i.focus(); },50); }
+function slotRows(){
+  const m = curMatch(); const f = norm(slotPick.f);
+  const all = shootersOf(m.id).slice().sort((a,b)=>coll.compare(a.nach,b.nach)||coll.compare(a.vor,b.vor))
+    .filter(s => !f || norm(s.nach+' '+s.vor+' '+s.verein).includes(f));
+  const rows = all.map(s => { const here = sqKey(s)===hSel.sq && s.halle===hSel.h;
+    return `<tr class="${here?'mut':''}"><td><b>${esc(s.nach)}</b> ${esc(s.vor)}</td><td>${esc(clubShort(s.verein))}</td><td>${esc(sqShort(s))}</td><td class="c">${s.halle?'H'+esc(s.halle):'–'}${s.stand?' / '+esc(s.stand):''}</td>
+      <td class="c">${here?'<span class="mut">schon hier</span>':`<button class="btn sm" data-act="slotTake" data-id="${s.id}">auswählen</button>`}</td></tr>`; }).join('');
+  return `<tr><th>Name</th><th>Verein</th><th>Startzeit</th><th class="c">Halle / Stand</th><th></th></tr>${rows || '<tr><td colspan="5" class="mut">Kein Treffer.</td></tr>'}`;
+}
+function drawSlotPicker(){
+  const m = curMatch(); const cur = squadsOf(m.id).find(q=>q.key===hSel.sq);
+  const html = `<div class="box" style="max-width:820px"><div class="row"><h2 class="grow">Teilnehmerliste – Schütze für Halle ${esc(hSel.h)}, Stand ${esc(slotPick.st)}</h2><button class="btn sec" data-act="closeModal">Schließen</button></div>
+    <p class="mut">Startzeit: ${esc(cur?cur.label:'')}. Der gewählte Schütze wird zu dieser Startzeit, in diese Halle und auf diesen Stand verschoben.</p>
+    <input id="slotSearch" data-act="slotSearch" placeholder="Name oder Verein suchen…" value="${esc(slotPick.f)}" style="width:100%;box-sizing:border-box;margin-bottom:8px">
+    <div class="scroll" style="max-height:60vh"><table class="t" id="slotRows">${slotRows()}</table></div></div>`;
+  openModal(`<div class="modal slotpick">${html}</div>`);
+}
+function moveToSquad(sh, key, h, st){
+  const m = curMatch(); const q = squadsOf(m.id).find(o=>o.key===key); if(!q) return;
+  const r = q.list.find(o=>o.id!==sh.id) || q.list[0];
+  const n = Object.assign({}, sh, {squad:r.squad, sqDatum:r.sqDatum, sqStart:r.sqStart, sqEnde:r.sqEnde});
+  if(h !== undefined){ n.halle = h; n.stand = st || ''; }
+  else { // gleiche Halle behalten, wenn dort ein Stand frei ist, sonst andere Halle, sonst ohne Halle
+    const tryH = [sh.halle, sh.halle==='3'?'4':'3'].filter(Boolean);
+    n.halle = ''; n.stand = '';
+    for(const hh of tryH){ const fs = freeStand(m, n, hh); if(fs){ n.halle = hh; n.stand = fs; break; } }
+  }
+  put(n); return n;
+}
+function shooterCard(s, m, sqs){
   const ev = evalShooter(s,m);
   return `<div class="sc"><div class="hd"><select class="st" data-act="setStand" data-id="${s.id}" title="Stand">${['',1,2,3,4,5,6].map(k=>`<option value="${k}" ${String(s.stand||'')===String(k)?'selected':''}>${k?'Stand '+k:'Stand –'}</option>`).join('')}</select>
     <button class="btn sm sec" data-act="mvStand" data-id="${s.id}" data-d="-1" title="nach vorne">▲</button><button class="btn sm sec" data-act="mvStand" data-id="${s.id}" data-d="1" title="nach hinten">▼</button><span class="nm" data-act="openShooter" data-id="${s.id}">${esc(s.nach)} ${esc(s.vor)}</span>
     <span class="badge">${klOf(s,m)}</span>${s.paid?'':'<span class="badge warn">nicht bezahlt</span>'}<select data-act="setStatus" data-id="${s.id}" title="DQ / DNF" style="min-height:28px;padding:1px 2px;${s.status?'background:#ffd9d9;font-weight:700;border-color:#a11':''}"><option value="">✓</option><option ${s.status==='DQ'?'selected':''}>DQ</option><option ${s.status==='DNF'?'selected':''}>DNF</option></select><span class="mut">${esc(clubShort(s.verein))}</span><span class="tot" data-tot="${s.id}">${ev.best?ev.tot:'–'}</span></div>
-    ${entryTable(s,m,true)}</div>`;
+    ${entryTable(s,m,true)}
+    ${sqs && sqs.length>1 ? `<div class="mvrow"><span>Verschieben nach</span><select data-act="moveSq" data-id="${s.id}" title="Verschieben nach"><option value="">– Startzeit wählen –</option>${sqs.filter(o=>o.key!==sqKey(s)).map(o=>`<option value="${esc(o.key)}">${esc(o.label)} (${o.list.length})</option>`).join('')}</select></div>` : ''}</div>`;
 }
 function shotTable(s, m){
   const P = PROG[m.prog]; const ev = evalShooter(s, m);
@@ -953,6 +1000,13 @@ document.addEventListener('click', async ev => {
     case 'editMatch': openModal(matchForm(get(el.dataset.id))); break;
     case 'openMatch': LOCAL.cur = el.dataset.id; saveLocal(); go('teilnehmer'); break;
     case 'closeModal': closeModal(); break;
+    case 'slotAdd': openSlotPicker(el.dataset.st); break;
+    case 'slotTake': { const sh2 = get(el.dataset.id); const m2 = curMatch();
+      const clash = shootersOf(m2.id).find(o=>o.id!==sh2.id && sqKey(o)===hSel.sq && o.halle===hSel.h && String(o.stand)===slotPick.st);
+      if(clash) put(Object.assign({}, clash, {stand:''}));
+      const before = sqLabel(sh2) + (sh2.halle?' · Halle '+sh2.halle:'');
+      moveToSquad(sh2, hSel.sq, hSel.h, slotPick.st); closeModal(); render();
+      toast(`${sh2.nach} ${sh2.vor} auf Stand ${slotPick.st} gesetzt (vorher: ${before})`, 4000); break; }
     case 'saveMatch': {
       const id = el.dataset.id; const base = id ? Object.assign({}, get(id)) : Object.assign({id:uid('m_'), t:'match'}, lastMatchDefaults());
       Object.assign(base, {name:$('#fName').value.trim()||'Bewerb', datum:$('#fDatum').value, prog:$('#fProg').value, maxDg:+$('#fDg').value, kurz:$('#fKurz').value.trim(), kaliber:$('#fKal').value.trim(), jw:$('#fJw').checked,
@@ -1067,6 +1121,9 @@ document.addEventListener('change', async ev => {
     case 'setUrk': { const s0 = settings(); s0.urk[el.dataset.k] = el.value.trim() || KL_URK_DEF[el.dataset.k]; put(s0); break; }
     case 'setStichtag': { const s0 = settings(); s0.stichtag = el.value; put(s0); render(); break; }
     case 'setHeim': { const s0 = settings(); s0.heim = el.value.trim() || 'kellerberg|ssvk'; put(s0); break; }
+    case 'moveSq': { if(!el.value) break; const q = squadsOf(m.id).find(o=>o.key===el.value);
+      const n = moveToSquad(sh, el.value);
+      toast(`${sh.nach} ${sh.vor} → ${q?q.label:''}${n&&n.halle?` · Halle ${n.halle}, Stand ${n.stand}`:' · noch ohne Halle'}`, 4000); render(); break; }
     case 'hSq': hSel.sq = el.value; render(); break;
     case 'hH': hSel.h = el.value; render(); break;
     case 'ukN': ukN = +el.value; ukSel.x = {}; render(); break;
@@ -1110,6 +1167,7 @@ document.addEventListener('input', ev => {
   const el = ev.target;
   if(el.dataset.shot){ onShotInput(el); return; }
   if(el.dataset.sid){ onScoreInput(el); return; }
+  if(el.dataset.act === 'slotSearch'){ slotPick.f = el.value; const t = $('#slotRows'); if(t) t.innerHTML = slotRows(); return; }
   if(el.dataset.act === 'vtSubj'){ vt.subj = el.value; return; }
   if(el.dataset.act === 'vtIntro'){ vt.intro = el.value; return; }
   if(el.dataset.act === 'kaFilter'){ kaFilter = el.value; clearTimeout(window._kf); window._kf = setTimeout(()=>{ render(); const i = $('#kaSearch'); if(i){ i.focus(); i.setSelectionRange(i.value.length,i.value.length); } }, 200); return; }
