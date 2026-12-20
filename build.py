@@ -1,17 +1,19 @@
-# Baut app/ -> station/index.html (eine Datei mit allen Bildern und Bibliotheken)
-import base64, os
-R = os.path.dirname(os.path.abspath(__file__))
-A = os.path.join(R, 'app')
-def rd(*p): return open(os.path.join(A, *p), encoding='utf-8').read()
-def b64(f): return 'data:image/jpeg;base64,' + base64.b64encode(open(os.path.join(A, 'assets', f), 'rb').read()).decode()
-s = rd('shell.html')
-for k, v in [('__CSS__', rd('app.css')), ('__XLSX__', rd('vendor', 'xlsx.mini.min.js')), ('__QR__', rd('vendor', 'qrcode.js')), ('__APP__', rd('app.js'))]:
-    s = s.replace(k, v.replace('</script', '<\\/script'), 1)
-for k, f in [('__LOGO__', 'logo.jpg'), ('__P1__', 'pistole_deck.jpg'), ('__P2__', 'pistole_urk.jpg'), ('__SIG__', 'unterschrift.jpg')]:
-    s = s.replace(k, b64(f))
+import base64,os
+R='/home/claude/sgkp'
+def b64(f,mt): return f'data:{mt};base64,'+base64.b64encode(open(f,'rb').read()).decode()
+s=open(R+'/src/shell.html').read()
+rep={'__CSS__':open(R+'/src/app.css').read(),
+ '__XLSX__':open('/home/claude/vendor/xlsx-0.18.5/package/dist/xlsx.mini.min.js').read(),
+ '__QR__':open('/home/claude/vendor/qrcode-generator-2.0.4/package/dist/qrcode.js').read(),
+ '__LOGO__':b64(R+'/assets/logo.jpg','image/jpeg'),'__ICON__':b64(R+'/assets/appicon.png','image/png'),'__P1__':b64(R+'/assets/pistole_deck.jpg','image/jpeg'),
+ '__P2__':b64(R+'/assets/pistole_urk.jpg','image/jpeg'),'__SIG__':b64(R+'/assets/unterschrift.jpg','image/jpeg'),
+ '__APP__':open(R+'/src/app.js').read()}
+for k in ['__CSS__','__XLSX__','__QR__','__APP__']: s=s.replace(k,rep[k].replace('</script','<\\/script'),1)
+for k in ['__ICON__','__LOGO__','__P1__','__P2__','__SIG__']: s=s.replace(k,rep[k])
 import glob, json
-pages = [('data:image/png;base64,' if f.endswith('.png') else 'data:image/jpeg;base64,') + base64.b64encode(open(f,'rb').read()).decode() for f in sorted(glob.glob(os.path.join(R,'rules','p-*.*')))]
-rules = 'const RULES=' + json.dumps({'title':'ÖSB-Regelwerk SGKP/FFWGK, 15. Änderung, gültig ab 01.01.2025','src':'https://www.zielsport.at/fileadmin/Verband/Regeln-Statuten/FFWGK-Regelwerk-Rev.15.pdf','pages':pages}) + ';'
-s = s.replace('<script>const IMG=', '<script>' + rules + '</script>\n<script>const IMG=', 1)
-open(os.path.join(R, 'station', 'index.html'), 'w', encoding='utf-8').write(s)
-print('station/index.html', len(s))
+pages=[b64(f,'image/png' if f.endswith('.png') else 'image/jpeg') for f in sorted(glob.glob(R+'/rules/p-*.*'))]
+rules='const RULES='+json.dumps({'title':'ÖSB-Regelwerk SGKP/FFWGK, 15. Änderung, gültig ab 01.01.2025','src':'https://www.zielsport.at/fileadmin/Verband/Regeln-Statuten/FFWGK-Regelwerk-Rev.15.pdf','pages':pages})+';'
+s=s.replace('<script>const IMG=','<script>'+rules+'</script>\n<script>const IMG=',1)
+os.makedirs(R+'/station',exist_ok=True)
+open(R+'/station/index.html','w').write(s)
+print(len(s))
