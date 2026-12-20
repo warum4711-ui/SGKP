@@ -219,6 +219,27 @@ th.jd{font-size:11px;font-weight:600}
 /* jede zweite Zeile hell hinterlegt */
 table.t:not(.jwt) tr:nth-child(even):not(.grp):not([style*="background"]) td{background:#f3f4f8}
 table.el tr:nth-child(even):not([style*="background"]) td,table.ll tr:nth-child(even):not(.g) td{background:#ececec;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+/* Kommando */
+.kcmd{color:var(--navy);font-size:15px}
+.ksig{color:#8a5a00;font-size:15px}
+.kmdt td{vertical-align:top}
+.kord{columns:2;margin:4px 0 0 18px;padding:0}
+.kord li{margin:2px 0}
+.kmdrun{border:2px solid var(--navy);background:#f7f8ff}
+.kblk{background:var(--navy);color:#fff;border-radius:6px;padding:3px 10px;font-weight:600}
+.kbig{font-size:46px;font-weight:800;color:var(--navy);text-align:center;margin:18px 0 8px;line-height:1.15}
+.kbig.sig{color:#8a5a00}
+.kinfo{text-align:center;font-size:16px;max-width:820px;margin:0 auto 10px}
+.ktimer{text-align:center;font-size:20px;margin:6px 0 12px}
+.ktimer #kmdT{font-size:44px;font-weight:800;color:var(--navy);font-variant-numeric:tabular-nums}
+.knav{gap:10px;margin-top:8px}
+.btn.big{min-height:58px;font-size:18px;padding:0 22px}
+.btn.big small{display:block;font-size:12px;font-weight:400;opacity:.85}
+.btn.danger{background:#b3261e;color:#fff;border-color:#b3261e}
+.knot{margin-top:10px;background:#fde8e7;border:1px solid #e3a19c;border-radius:8px;padding:10px}
+table.kp td{vertical-align:top;font-size:9.5pt;padding:1.3mm 1.5mm;line-height:1.25}
+table.kp{table-layout:fixed;width:100%}
+table.kp td,table.kp th{white-space:normal !important;overflow:visible}
 </style>
 </head><body>
 <div id="app">
@@ -2544,7 +2565,7 @@ var qrcode = function() {
    Eine Datei, läuft offline im Browser. Abgleich über die
    SGKP-Station (Windows) im WLAN.
    ========================================================= */
-const VERSION = '1.2.2';
+const VERSION = '1.2.3';
 const PROG = {
   halb:  {name:'Halbprogramm', n:3, pT:'150"', dT:'20"', max:300, desc:'3×5 Schuss in 150 s + 3×5 Schuss in 20 s'},
   voll:  {name:'Vollprogramm', n:6, pT:'150"', dT:'20"', max:600, desc:'6×5 Schuss in 150 s + 6×5 Schuss in 20 s'},
@@ -2807,7 +2828,7 @@ setInterval(()=>{ if(stationURL() && !document.hidden) doSync(); }, 6000);
 
 /* ---------------- Render-Gerüst ---------------- */
 const VIEWS = [
-  ['bewerbe','Bewerbe'],['kassa','Kassa'],['teilnehmer','Teilnehmer & Einteilung'],['listen','Teilnehmerlisten'],['halle','Eingabe'],
+  ['bewerbe','Bewerbe'],['kassa','Kassa'],['teilnehmer','Teilnehmer & Einteilung'],['listen','Teilnehmerlisten'],['kommando','Kommando'],['halle','Eingabe'],
   ['ergebnisse','Ergebnisse'],['urkunden','Urkunden'],['jahr','Jahreswertung'],['verteiler','Verteiler'],['regeln','Regeln'],['abgleich','Abgleich & Einstellungen']
 ];
 const NEED_MATCH = ['verteiler','kassa','teilnehmer','listen','halle','ergebnisse','urkunden'];
@@ -2816,7 +2837,7 @@ function render(){
   if(NEED_MATCH.includes(LOCAL.view) && !m) LOCAL.view = 'bewerbe';
   $('#matchName').textContent = m ? (m.name + ' · ' + deDate(m.datum) + ' · ' + PROG[m.prog].name) : 'kein Bewerb gewählt';
   $('#tabs').innerHTML = VIEWS.map(([k,t]) => `<button data-view="${k}" class="${LOCAL.view===k?'act':''}" ${NEED_MATCH.includes(k)&&!m?'disabled':''}>${t}</button>`).join('');
-  const fn = {bewerbe:vBewerbe, kassa:vKassa, teilnehmer:vTeilnehmer, listen:vListen, halle:vHalle, ergebnisse:vErgebnisse, urkunden:vUrkunden, jahr:vJahr, verteiler:vVerteiler, regeln:vRegeln, abgleich:vAbgleich}[LOCAL.view];
+  const fn = {bewerbe:vBewerbe, kassa:vKassa, teilnehmer:vTeilnehmer, listen:vListen, halle:vHalle, kommando:vKommando, ergebnisse:vErgebnisse, urkunden:vUrkunden, jahr:vJahr, verteiler:vVerteiler, regeln:vRegeln, abgleich:vAbgleich}[LOCAL.view];
   $('#main').innerHTML = fn(m);
   if(LOCAL.view === 'abgleich') drawQR();
   if(LOCAL.view === 'halle') fitSlots();
@@ -3436,6 +3457,89 @@ async function vtSendAll(m){
 }
 
 /* ---------------- Ansicht: Regeln ---------------- */
+/* ---------------- Ansicht: Kommando (Ablaufkommandos nach ÖSB-Regelwerk SGKP/FFWGK, Regel 7) ---------------- */
+let kmd = {prog:'', probe:true, run:false, i:0, t:null, tEnd:0, tLen:0};
+function kmdProg(){ const m = curMatch(); return kmd.prog || (m && m.prog) || 'halb'; }
+/* Kommandos einer 5-Schuss-Serie */
+function kmdSerie(label, sec, probe, wende){
+  return [
+    {c:`Zur ${label} 5 Patronen laden`, r:'7.3.1', i:'Sportgerät aufnehmen und mit 5 Patronen laden – Richtzeit max. 1 Minute. Abzugsfinger außerhalb des Abzugsbügels. Visierkorrektur nur am entladenen Sportgerät, Lauf Richtung Kugelfang.', ser:label},
+    {c:'Sind Sie bereit?', r:'7.3.2 / 7.3.3', i:'Erst wenn alle fertig geladen haben. Startposition einnehmen (Arme ca. 45° nach vorne unten). Ruft jemand innerhalb von ca. 3 s „Nicht bereit“: ca. 15 s warten, noch einmal fragen – danach jedenfalls weiter.'},
+    {c:'Achtung', r:'7.3.4', i:'Ca. 3 s nach „Sind Sie bereit?“. Ab jetzt Startposition nicht mehr verändern.' + (wende || sec ? ' Wendescheiben werden weggedreht.' : ''), tm:7, tmL:'Richtzeit bis zum Startsignal'},
+    {c:'Startsignal', sig:true, r:'7.3.5', i:(wende ? 'Wendescheiben drehen her (Intervall).' : 'Ca. 7 s nach „Achtung“ – Wendescheiben drehen her bzw. optisches/akustisches Signal.') + (sec ? ` Die Serie dauert max. ${sec} Sekunden.` : '') + (probe ? ' Probeserie: Trefferbeobachtung und Visierkorrektur zwischen den Schüssen erlaubt.' : ' Wertungsserie: Trefferbeobachtung erlaubt, Visierkorrektur NICHT.'), tm:sec||0, tmL:'Serienzeit'},
+    {c:'Stoppsignal', sig:true, r:'7.3.7', i:'Alle haben abgeschossen oder die Zeit ist abgelaufen – Scheiben werden weggedreht bzw. Signal. Wer vorher fertig ist, entlädt, legt sicher ab und tritt 1 Schritt zurück (7.3.6).'},
+    {c:'Sicherheit herstellen', r:'7.3.8', i:'Alle Sportgeräte entladen und sicher ablegen: Magazin entfernt, Verschluss offen bzw. Trommel ausgeschwenkt, Lauf Richtung Ziel (6.4).'},
+    {c:'Trefferaufnahme', r:'7.3.9', i:'Kein Hantieren mehr mit Sportgerät oder Munition. Standpersonal nimmt die Treffer auf' + (probe ? ' (Probe – wird nicht gewertet)' : ' – Ergebnis im Reiter „Eingabe“ eintragen') + ' und bereitet die Scheiben für die nächste Serie vor.'}
+  ];
+}
+function kmdSteps(prog, probe){
+  const P = PROG[prog], n = P.n, w = prog === 'wende'; const st = [];
+  st.push({c:'Stände beziehen', r:'7.2.1', i:'Zugewiesene Stände beziehen und Ausrüstung vorbereiten. Anschlagsübungen mit dem leeren Sportgerät erlaubt, keine Trockenschüsse. Patronen sichtbar und geordnet auflegen (7.5.3).', blk:'Beginn'});
+  const parts = [{sec:150, name:'150-Sekunden-Serie', probeName:'150-Sekunden-Probeserie', t:'150 Sekunden'}, w ? {sec:0, name:'Intervall-Serie', probeName:'Intervall-Probeserie', t:'Wende (7-s-Intervall)', wende:true} : {sec:20, name:'20-Sekunden-Serie', probeName:'20-Sekunden-Probeserie', t:'20 Sekunden'}];
+  parts.forEach(pt => {
+    if(probe) kmdSerie(pt.probeName, pt.sec, true, pt.wende).forEach((x,k) => st.push(Object.assign(x, k===0?{blk:'Probe '+pt.t}:{})));
+    for(let i=1;i<=n;i++) kmdSerie(`${i}. ${pt.name}`, pt.sec, false, pt.wende).forEach((x,k) => st.push(Object.assign(x, k===0?{blk:`${i}. Wertungsserie ${pt.t}`}:{})));
+  });
+  st.push({c:'Stände räumen', r:'7.3.10', i:'Erst jetzt dürfen die entladenen Sportgeräte eingepackt und die Ausrüstung weggeräumt werden. Hülsen erst einsammeln, wenn alle Sportgeräte weggepackt sind (7.5.4).', blk:'Ende'});
+  return st;
+}
+const KMD_NOT = {c:'Feuer einstellen', r:'7.3.11', i:'Sofort das Schießen einstellen, Sportgeräte entladen und sicher ablegen. Die unterbrochene 5-Schuss-Wertungsserie wird für die Betroffenen wiederholt (Re-Shoot, 7.4.8).'};
+function kmdSerieTable(label, sec, probe, wende){ return kmdSerie(label, sec, probe, wende).map((x,k) => `<tr><td class="c">${k+1}</td><td><b class="${x.sig?'ksig':'kcmd'}">${x.sig?'['+esc(x.c)+']':'„'+esc(x.c)+'“'}</b></td><td>${esc(x.i)}</td><td class="c mut">${x.r}</td></tr>`).join(''); }
+function vKommando(m){
+  const prog = kmdProg(), P = PROG[prog], w = prog === 'wende'; const steps = kmdSteps(prog, kmd.probe);
+  if(kmd.i >= steps.length) kmd.i = steps.length - 1;
+  const order = [];
+  [[150,'150-Sekunden'], w ? [0,'Intervall'] : [20,'20-Sekunden']].forEach(([sec,nm]) => { if(kmd.probe) order.push(`${nm}-Probeserie`); for(let i=1;i<=P.n;i++) order.push(`${i}. ${nm}-Serie`); });
+  const head = `<div class="card"><div class="row"><h2 class="grow">Kommandos – ${esc(P.name)}</h2>
+    <label class="f">Programm<select data-act="kmdProg">${Object.entries(PROG).map(([k,x])=>`<option value="${k}" ${k===prog?'selected':''}>${x.name}</option>`).join('')}</select></label>
+    <label class="chk"><input type="checkbox" data-act="kmdProbe" ${kmd.probe?'checked':''}> mit Probeserien</label>
+    <button class="btn" data-act="kmdRun">${kmd.run?'Ablauf beenden':'▶ Ablauf führen'}</button>
+    <button class="btn sec" data-act="kmdPrint">Kommandos drucken</button></div>
+    <p class="mut">Ablaufkommandos nach ÖSB-Regelwerk SGKP/FFWGK (Regel 7.2–7.4), damit alle Durchgangsleiter (RO) dieselben Kommandos geben. Kommandos stehen in „…“, Signale in [ ].${w?' <b>Wende:</b> Das Regelwerk SGKP/FFWGK kennt nur 150- und 20-Sekunden-Serien – für die Intervall-Serien gelten die Kommandos sinngemäß.':''}</p></div>`;
+  let run = '';
+  if(kmd.run){ const x = steps[kmd.i]; const blk = (()=>{ for(let k=kmd.i;k>=0;k--) if(steps[k].blk) return steps[k].blk; return ''; })();
+    run = `<div class="card kmdrun"><div class="row"><span class="kblk">${esc(blk)}</span><span class="grow"></span><span class="mut">Schritt ${kmd.i+1} von ${steps.length}</span></div>
+      <div class="kbig ${x.sig?'sig':''}">${x.sig?'['+esc(x.c)+']':'„'+esc(x.c)+'“'}</div>
+      <div class="kinfo">${esc(x.i)} <span class="mut">(Regel ${x.r})</span></div>
+      ${x.tm ? `<div class="ktimer"><span id="kmdT">${kmd.t ? Math.max(0, Math.ceil((kmd.tEnd-Date.now())/1000)) : x.tm}</span> s <span class="mut">${esc(x.tmL)}</span> <button class="btn sec" data-act="kmdTimer">${kmd.t?'Zeit stoppen':'Zeit starten'}</button></div>` : ''}
+      <div class="row knav"><button class="btn sec big" data-act="kmdBack" ${kmd.i?'':'disabled'}>◀ zurück</button><button class="btn big grow" data-act="kmdNext" ${kmd.i<steps.length-1?'':'disabled'}>weiter ▶ ${kmd.i<steps.length-1?'<small>'+(steps[kmd.i+1].sig?'['+esc(steps[kmd.i+1].c)+']':'„'+esc(steps[kmd.i+1].c)+'“')+'</small>':''}</button>
+      <button class="btn danger big" data-act="kmdStop">Feuer einstellen</button></div>
+      ${kmd.stop?`<div class="knot"><b>„Feuer einstellen“</b> – ${esc(KMD_NOT.i)} <span class="mut">(Regel ${KMD_NOT.r})</span> <button class="btn sec" data-act="kmdStop">schließen</button></div>`:''}</div>`; }
+  return head + run + `<div class="card"><h3>Ablauf einer Serie</h3><p class="mut">Gilt für jede 5-Schuss-Serie – Probe und Wertung, ${w?'150-Sekunden und Intervall':'150 und 20 Sekunden'}.</p>
+    <table class="t kmdt"><tr><th class="c">#</th><th>Kommando / Signal</th><th>Was passiert</th><th class="c">Regel</th></tr>
+    <tr><td class="c">–</td><td><b class="kcmd">„Stände beziehen“</b></td><td>${esc(steps[0].i)}</td><td class="c mut">7.2.1</td></tr>
+    ${kmdSerieTable('1. 20-Sekunden-Serie'.replace('20-Sekunden',w?'150-Sekunden':'20-Sekunden'), w?150:20, false, false)}
+    <tr><td class="c">–</td><td><b class="kcmd">„Stände räumen“</b></td><td>${esc(steps[steps.length-1].i)}</td><td class="c mut">7.3.10</td></tr></table>
+    <p class="mut">Beispiel oben für die ${w?'1. 150-Sekunden-Serie':'1. 20-Sekunden-Serie'}; beim Laden immer die richtige Serie ansagen.</p></div>
+   <div class="card"><h3>Reihenfolge der Serien – ${esc(P.name)}</h3><ol class="kord">${order.map(o=>`<li>„Zur ${esc(o)} 5 Patronen laden“ …</li>`).join('')}</ol><p class="mut">Nach der letzten Serie: „Stände räumen“. Beim 2. Start (Nachkauf) beginnt der Ablauf von vorne.</p></div>
+   <div class="card"><h3>Besondere Fälle</h3><table class="t kmdt"><tr><th>Fall</th><th>Kommando / Vorgehen</th><th class="c">Regel</th></tr>
+    <tr><td>Abbruch nötig (Gefahr, Störung der Anlage …)</td><td><b class="kcmd">„Feuer einstellen“</b> – ${esc(KMD_NOT.i)}</td><td class="c mut">7.3.11</td></tr>
+    <tr><td>„Nicht bereit“</td><td>Ca. 15 s warten, dann noch einmal <b class="kcmd">„Sind Sie bereit?“</b> – danach jedenfalls weiter mit „Achtung“.</td><td class="c mut">7.3.3</td></tr>
+    <tr><td>Störung / Hemmung</td><td>Schütze hält das Sportgerät Richtung Kugelfang und hebt den anderen Arm – nicht selbst beheben. Der RO geht erst hin, wenn alle anderen die Serie beendet haben, und überwacht das Herstellen der Sicherheit. Anzahl der abgegebenen Schüsse notieren; die Serie wird am Ende der 150- bzw. 20-Sekunden-Serien nachgeschossen (5 Schuss, gewertet die 5 schlechtesten Treffer). Zwei Störungen sind erlaubt, ab der dritten zählen nur die Treffer auf der Scheibe.</td><td class="c mut">7.4.1–7.4.6</td></tr>
+    <tr><td>Re-Shoot</td><td>Letzte 5er-Serie streichen und wiederholen – nur bei Versagen der Standeinrichtung, Irrtum des RO oder nach „Feuer einstellen“.</td><td class="c mut">7.4.8</td></tr>
+    <tr><td>Hülsen / gefallene Patronen</td><td>Keine Hülsen aufheben; gefallene Patronen nur nach Herstellen der Sicherheit und mit Erlaubnis des RO.</td><td class="c mut">7.5.4</td></tr></table>
+    <p class="mut">Wortlaut der Regeln im Reiter „Regeln“.</p></div>`;
+}
+function kmdPrintHtml(){
+  const prog = kmdProg(), P = PROG[prog], w = prog === 'wende'; const ser = kmdSerie(w?'1. 150-Sekunden-Serie':'1. 20-Sekunden-Serie', w?150:20, false, false);
+  const order = []; [w?'150-Sekunden':'150-Sekunden', w?'Intervall':'20-Sekunden'].forEach(nm => { if(kmd.probe) order.push(nm+'-Probeserie'); for(let i=1;i<=P.n;i++) order.push(`${i}. ${nm}-Serie`); });
+  return pg(`<div style="display:flex;align-items:center;gap:5mm"><img src="${IMG.logo}" style="height:18mm"><div><div style="font-size:18pt;font-weight:700;color:#26246e">Kommandos ${esc(P.name)}</div><div style="font-size:10pt">ÖSB-Regelwerk SGKP/FFWGK, Regel 7 – SSV Kellerberg</div></div></div>
+   <table class="el kp" style="margin-top:5mm"><tr><th style="width:8mm">#</th><th style="width:60mm">Kommando / Signal</th><th>Was passiert</th><th style="width:14mm">Regel</th></tr>
+   <tr><td>–</td><td><b>„Stände beziehen“</b></td><td>${esc(kmdSteps(prog,false)[0].i)}</td><td>7.2.1</td></tr>
+   ${ser.map((x,k)=>`<tr><td>${k+1}</td><td><b style="font-size:11.5pt">${x.sig?'['+esc(x.c)+']':'„'+esc(x.c)+'“'}</b></td><td>${esc(x.i)}</td><td>${x.r}</td></tr>`).join('')}
+   <tr><td>–</td><td><b>„Stände räumen“</b></td><td>${esc(kmdSteps(prog,false).slice(-1)[0].i)}</td><td>7.3.10</td></tr>
+   <tr><td>!</td><td><b style="color:#b00">„Feuer einstellen“</b></td><td>${esc(KMD_NOT.i)}</td><td>7.3.11</td></tr></table>
+   <div style="display:flex;gap:8mm;margin-top:4mm;font-size:9.5pt"><div style="flex:1"><b>Reihenfolge der Serien</b><ol style="margin:2mm 0 0 5mm;padding:0">${order.map(o=>`<li>„Zur ${esc(o)} 5 Patronen laden“</li>`).join('')}</ol></div>
+   <div style="flex:1"><b>„Nicht bereit“</b> (7.3.3): ca. 15 s warten, nochmals „Sind Sie bereit?“, dann jedenfalls weiter.<br><br><b>Störung</b> (7.4): Arm heben, nicht selbst beheben; RO kommt nach Serienende aller anderen; Schusszahl notieren, Serie am Ende nachschießen (5 schlechteste Treffer zählen); max. 2 Störungen.${w?'<br><br><b>Wende:</b> im Regelwerk SGKP/FFWGK nicht enthalten – Kommandos sinngemäß.':''}</div></div>
+   <div class="el-foot"><span>Beispiel: 1. Wertungsserie – beim Laden immer die richtige Serie ansagen.</span><span class="r">SGKP · Kommandos</span></div>`);
+}
+function kmdTick(){ const el = document.getElementById('kmdT'); const left = Math.max(0, Math.ceil((kmd.tEnd - Date.now())/1000)); if(el) el.textContent = left;
+  if(left <= 0){ clearInterval(kmd.t); kmd.t = null; kmdBeep(); if(LOCAL.view === 'kommando') render(); } }
+function kmdBeep(){ try{ const A = new (window.AudioContext||window.webkitAudioContext)(); [0,0.35,0.7].forEach(d=>{ const o = A.createOscillator(), g = A.createGain(); o.frequency.value = 880; o.connect(g); g.connect(A.destination); g.gain.value = 0.25; o.start(A.currentTime+d); o.stop(A.currentTime+d+0.2); }); }catch(e){} }
+function kmdGo(d){ const st = kmdSteps(kmdProg(), kmd.probe); if(kmd.t){ clearInterval(kmd.t); kmd.t = null; } kmd.i = Math.max(0, Math.min(st.length-1, kmd.i + d)); kmd.stop = false; render(); }
+document.addEventListener('keydown', e => { if(LOCAL.view !== 'kommando' || !kmd.run) return; const tg = e.target && e.target.tagName; if(tg === 'INPUT' || tg === 'SELECT' || tg === 'TEXTAREA') return;
+  if(e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight' || e.key === 'PageDown'){ e.preventDefault(); kmdGo(1); } else if(e.key === 'ArrowLeft' || e.key === 'PageUp'){ e.preventDefault(); kmdGo(-1); } });
+
 function vRegeln(){
   const R0 = (typeof RULES !== 'undefined') ? RULES : null;
   return `<div class="card"><div class="row"><h2 class="grow">Regeln – ÖSB Sportliches Großkaliber Pistole (SGKP / FFWGK)</h2>
@@ -3660,6 +3764,12 @@ document.addEventListener('click', async ev => {
     case 'editMatch': openModal(matchForm(get(el.dataset.id))); break;
     case 'openMatch': LOCAL.cur = el.dataset.id; saveLocal(); go('teilnehmer'); break;
     case 'closeModal': closeModal(); break;
+    case 'kmdRun': kmd.run = !kmd.run; kmd.i = 0; kmd.stop = false; if(kmd.t){ clearInterval(kmd.t); kmd.t = null; } render(); break;
+    case 'kmdNext': kmdGo(1); break;
+    case 'kmdBack': kmdGo(-1); break;
+    case 'kmdStop': kmd.stop = !kmd.stop; render(); break;
+    case 'kmdTimer': { if(kmd.t){ clearInterval(kmd.t); kmd.t = null; render(); break; } const x = kmdSteps(kmdProg(), kmd.probe)[kmd.i]; kmd.tLen = x.tm; kmd.tEnd = Date.now() + x.tm*1000; kmd.t = setInterval(kmdTick, 250); render(); break; }
+    case 'kmdPrint': doPrint(kmdPrintHtml()); break;
     case 'kaSort': LOCAL.kaSort = el.dataset.v; saveLocal(); render(); break;
     case 'slotAdd': openSlotPicker(el.dataset.st); break;
     case 'slotTake': { const sh2 = get(el.dataset.id); const m2 = curMatch();
@@ -3786,6 +3896,8 @@ document.addEventListener('change', async ev => {
     case 'setVerein': { const s0 = settings(); s0.vereine[el.dataset.v] = el.value.trim(); put(s0); break; }
     case 'setUrk': { const s0 = settings(); s0.urk[el.dataset.k] = el.value.trim() || KL_URK_DEF[el.dataset.k]; put(s0); break; }
     case 'setStichtag': { const s0 = settings(); s0.stichtag = el.value; put(s0); render(); break; }
+    case 'kmdProg': kmd.prog = el.value; kmd.i = 0; render(); break;
+    case 'kmdProbe': kmd.probe = el.checked; kmd.i = 0; render(); break;
     case 'setMerge': { const mm = curMatch(); const mg = Object.assign({}, mm.merge||{}); if(el.value) mg[el.dataset.k] = el.value; else delete mg[el.dataset.k]; put(Object.assign({}, mm, {merge:mg})); render(); break; }
     case 'setKlMin': { const s0 = settings(); s0.klMin = Math.max(0, Math.min(20, +el.value||0)); put(s0); render(); break; }
     case 'setKlMerge': { const s0 = settings(); s0.klMerge = Object.assign({}, s0.klMerge||{}, {[el.dataset.k]: el.value}); put(s0); render(); break; }

@@ -212,3 +212,24 @@ th.jd{font-size:11px;font-weight:600}
 /* jede zweite Zeile hell hinterlegt */
 table.t:not(.jwt) tr:nth-child(even):not(.grp):not([style*="background"]) td{background:#f3f4f8}
 table.el tr:nth-child(even):not([style*="background"]) td,table.ll tr:nth-child(even):not(.g) td{background:#ececec;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+/* Kommando */
+.kcmd{color:var(--navy);font-size:15px}
+.ksig{color:#8a5a00;font-size:15px}
+.kmdt td{vertical-align:top}
+.kord{columns:2;margin:4px 0 0 18px;padding:0}
+.kord li{margin:2px 0}
+.kmdrun{border:2px solid var(--navy);background:#f7f8ff}
+.kblk{background:var(--navy);color:#fff;border-radius:6px;padding:3px 10px;font-weight:600}
+.kbig{font-size:46px;font-weight:800;color:var(--navy);text-align:center;margin:18px 0 8px;line-height:1.15}
+.kbig.sig{color:#8a5a00}
+.kinfo{text-align:center;font-size:16px;max-width:820px;margin:0 auto 10px}
+.ktimer{text-align:center;font-size:20px;margin:6px 0 12px}
+.ktimer #kmdT{font-size:44px;font-weight:800;color:var(--navy);font-variant-numeric:tabular-nums}
+.knav{gap:10px;margin-top:8px}
+.btn.big{min-height:58px;font-size:18px;padding:0 22px}
+.btn.big small{display:block;font-size:12px;font-weight:400;opacity:.85}
+.btn.danger{background:#b3261e;color:#fff;border-color:#b3261e}
+.knot{margin-top:10px;background:#fde8e7;border:1px solid #e3a19c;border-radius:8px;padding:10px}
+table.kp td{vertical-align:top;font-size:9.5pt;padding:1.3mm 1.5mm;line-height:1.25}
+table.kp{table-layout:fixed;width:100%}
+table.kp td,table.kp th{white-space:normal !important;overflow:visible}
