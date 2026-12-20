@@ -4,7 +4,7 @@
    Eine Datei, läuft offline im Browser. Abgleich über die
    SGKP-Station (Windows) im WLAN.
    ========================================================= */
-const VERSION = '1.2.3';
+const VERSION = '1.2.4';
 const PROG = {
   halb:  {name:'Halbprogramm', n:3, pT:'150"', dT:'20"', max:300, desc:'3×5 Schuss in 150 s + 3×5 Schuss in 20 s'},
   voll:  {name:'Vollprogramm', n:6, pT:'150"', dT:'20"', max:600, desc:'6×5 Schuss in 150 s + 6×5 Schuss in 20 s'},
