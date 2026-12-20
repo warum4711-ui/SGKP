@@ -4,7 +4,7 @@
    Eine Datei, läuft offline im Browser. Abgleich über die
    SGKP-Station (Windows) im WLAN.
    ========================================================= */
-const VERSION = '1.2.6';
+const VERSION = '1.3.0';
 const PROG = {
   halb:  {name:'Halbprogramm', n:3, pT:'150"', dT:'20"', max:300, desc:'3×5 Schuss in 150 s + 3×5 Schuss in 20 s'},
   voll:  {name:'Vollprogramm', n:6, pT:'150"', dT:'20"', max:600, desc:'6×5 Schuss in 150 s + 6×5 Schuss in 20 s'},
@@ -68,6 +68,16 @@ function isoFromDe(s){ const m = String(s||'').match(/(\d{1,2})\.(\d{1,2})\.(\d{
 function deDate(iso){ if(!iso) return ''; const [y,m,d]=iso.split('-'); return `${d}.${m}.${y}`; }
 function longDate(iso,withDay){ if(!iso) return ''; const d=new Date(iso+'T12:00:00'); return (withDay?TAGE[d.getDay()]+', ':'')+d.getDate()+'. '+MONATE[d.getMonth()]+' '+d.getFullYear(); }
 const yearOf = iso => (iso||'').slice(0,4);
+const LOGO_OPTS = [['icon','Programm-Icon SGKP_RWE'],['std','Vereinslogo (bisher)'],['vorstand','Vorstandslogo'],['custom','Eigenes Bild']];
+const LOGO_DEF = {app:'icon', list:'std', urk:'std'};
+function logoChoice(k){ const st = get('settings'); return (st && st['logo_'+k]) || LOGO_DEF[k]; }
+function logoCustom(){ const r = get('logoimg'); return r && r.data || ''; }
+function logoSrc(k){ const c = logoChoice(k); if(c === 'custom' && logoCustom()) return logoCustom(); return IMG[c === 'custom' ? LOGO_DEF[k] : c] || IMG.logo; }
+function applyAppIcon(){ const src = logoSrc('app'); const im = document.querySelector('header.top img'); if(im && im.getAttribute('src') !== src) im.src = src;
+  const l = document.querySelector('link[rel="icon"]'); if(l && l.getAttribute('href') !== src) l.href = src; }
+function scaleImage(file, max){ return new Promise((res, rej) => { const fr = new FileReader(); fr.onerror = rej; fr.onload = () => { const im = new Image(); im.onerror = () => rej(new Error('Bild konnte nicht gelesen werden'));
+  im.onload = () => { const f = Math.min(1, max / Math.max(im.width, im.height)); const c = document.createElement('canvas'); c.width = Math.round(im.width*f); c.height = Math.round(im.height*f);
+   const x = c.getContext('2d'); x.drawImage(im, 0, 0, c.width, c.height); const png = c.toDataURL('image/png'); res(png.length < 400000 ? png : (x.globalCompositeOperation='destination-over', x.fillStyle='#fff', x.fillRect(0,0,c.width,c.height), c.toDataURL('image/jpeg', .9))); }; im.src = fr.result; }; fr.readAsDataURL(file); }); }
 function clubShort(v){ const s=settings(); if(!v) return ''; if(s.vereine[v]!=null && s.vereine[v]!=='') return s.vereine[v]; return v; }
 function isHomeShooter(s){ const mm = memberOf(s); return !!(mm && mm.m) || isHome(s.verein); }
 /* Start zählt für den Verein: für SSVK angetreten, oder ohne Vereinsangabe und Mitglied */
@@ -272,7 +282,7 @@ const VIEWS = [
 ];
 const NEED_MATCH = ['verteiler','kassa','teilnehmer','listen','halle','ergebnisse','urkunden'];
 function render(){
-  const m = curMatch();
+  const m = curMatch(); applyAppIcon();
   if(NEED_MATCH.includes(LOCAL.view) && !m) LOCAL.view = 'bewerbe';
   $('#matchName').textContent = m ? (m.name + ' · ' + deDate(m.datum) + ' · ' + PROG[m.prog].name) : 'kein Bewerb gewählt';
   $('#tabs').innerHTML = VIEWS.map(([k,t]) => `<button data-view="${k}" class="${LOCAL.view===k?'act':''}" ${NEED_MATCH.includes(k)&&!m?'disabled':''}>${t}</button>`).join('');
@@ -962,7 +972,7 @@ function vKommando(m){
 function kmdPrintHtml(){
   const prog = kmdProg(), P = PROG[prog], w = prog === 'wende'; const ser = kmdSerie(w?'1. 150-Sekunden-Serie':'1. 20-Sekunden-Serie', w?150:20, false, false);
   const order = []; [w?'150-Sekunden':'150-Sekunden', w?'Intervall':'20-Sekunden'].forEach(nm => { if(kmd.probe) order.push(nm+'-Probeserie'); for(let i=1;i<=P.n;i++) order.push(`${i}. ${nm}-Serie`); });
-  return pg(`<div style="display:flex;align-items:center;gap:5mm"><img src="${IMG.logo}" style="height:18mm"><div><div style="font-size:18pt;font-weight:700;color:#26246e">Kommandos ${esc(P.name)}</div><div style="font-size:10pt">ÖSB-Regelwerk SGKP/FFWGK, Regel 7 – SSV Kellerberg</div></div></div>
+  return pg(`<div style="display:flex;align-items:center;gap:5mm"><img src="${logoSrc('list')}" style="height:18mm"><div><div style="font-size:18pt;font-weight:700;color:#26246e">Kommandos ${esc(P.name)}</div><div style="font-size:10pt">ÖSB-Regelwerk SGKP/FFWGK, Regel 7 – SSV Kellerberg</div></div></div>
    <table class="el kp" style="margin-top:5mm"><tr><th style="width:8mm">#</th><th style="width:60mm">Kommando / Signal</th><th>Was passiert</th><th style="width:14mm">Regel</th></tr>
    <tr><td>–</td><td><b>„Stände beziehen“</b></td><td>${esc(kmdSteps(prog,false)[0].i)}</td><td>7.2.1</td></tr>
    ${ser.map((x,k)=>`<tr><td>${k+1}</td><td><b style="font-size:11.5pt">${x.sig?'['+esc(x.c)+']':'„'+esc(x.c)+'“'}</b></td><td>${esc(x.i)}</td><td>${x.r}</td></tr>`).join('')}
@@ -1022,6 +1032,11 @@ function vAbgleich(){
    <table class="t" style="max-width:720px;margin-top:6px"><tr><th>Klasse</th><th>bei zu wenigen Startern zusammenlegen mit</th></tr>
    ${KL_MERGE_ORDER.map(k => `<tr><td><b>${k}</b> – ${KL_SHORT[k]}</td><td><select data-act="setKlMerge" data-k="${k}"><option value="" ${klMergeDef(k)===''?'selected':''}>nicht zusammenlegen</option>${KL.filter(x=>x!==k).map(x=>`<option value="${x}" ${klMergeDef(k)===x?'selected':''}>${x} – ${KL_SHORT[x]}</option>`).join('')}</select></td></tr>`).join('')}</table>
    <p class="mut">Gespeichert werden nur Mitgliedsnummer, Name, Geschlecht und Geburtsdatum (keine E-Mail, kein Telefon). Damit wird die Klasse nach ÖSB-Regelwerk automatisch bestimmt (Alter im Kalenderjahr, gilt das ganze Jahr): Männer: A bis 49, S1 50–59, S2 60–69, S3 70–76, S4 ab 77; Frauen: F bis 49, SF1 50–59, SF2 60–69, SF3 70–76, SF4 ab 77 (Seniorinnen I–IV). Die Jahreswertung erkennt so auch die Vereinsmitglieder. Wer freiwillig in einer anderen Klasse startet, wird in der Teilnehmerliste von Hand umgestellt.</p></div>
+  <div class="card"><h2>Icon &amp; Logos</h2>
+   <div class="logosel">${[['app','Programm-Icon (Kopfzeile, Browser-Tab)'],['list','Logo auf Listen &amp; Aushängen'],['urk','Logo auf Urkunden']].map(([k,t]) => `<label class="f">${t}<select data-act="setLogo" data-k="${k}">${LOGO_OPTS.map(([v,n]) => `<option value="${v}" ${logoChoice(k)===v?'selected':''} ${v==='custom'&&!logoCustom()?'disabled':''}>${n}</option>`).join('')}</select><img src="${logoSrc(k)}" alt=""></label>`).join('')}</div>
+   <div class="row" style="margin-top:10px"><label class="btn sec" style="display:inline-flex;align-items:center">Eigenes Bild laden (.png / .jpg)<input type="file" accept="image/*" data-act="loadLogo" style="display:none"></label>
+   ${logoCustom() ? `<img src="${logoCustom()}" alt="" style="height:44px;border:1px solid #dde;border-radius:6px;background:#fff;padding:2px"><button class="btn sec" data-act="delLogo">Eigenes Bild entfernen</button>` : ''}</div>
+   <p class="mut">Die Auswahl gilt für alle verbundenen Geräte. Das eigene Bild wird auf höchstens 600 Pixel verkleinert. Das Symbol am Tablet-Startbildschirm bzw. der Desktop-Verknüpfung bleibt SGKP_RWE.</p></div>
   <div class="card"><h2>Datensicherung</h2><div class="row">
    <button class="btn sec" data-act="export">Alle Daten exportieren (.json)</button>
    <button class="btn sec" data-act="exportXlsx">Alle Tabellen als Excel (.xlsx)</button>
@@ -1087,7 +1102,7 @@ function doPrint(html){
 }
 const pg = inner => `<div class="pg">${inner}</div>`;
 function deckblatt(m){
-  return pg(`<div class="db-head"><img src="${IMG.logo}"><div class="db-word">SSV - Kellerberg</div></div>
+  return pg(`<div class="db-head"><img src="${logoSrc('list')}"><div class="db-word">SSV - Kellerberg</div></div>
    <div class="db-adr"><span>mail@ssv-kellerberg.at &nbsp;&nbsp;&nbsp; <b>ZVR-Zahl 554882883</b></span><span class="a">1230 Wien Halauskagasse 1/1</span></div>
    <div class="db-t">${esc(m.kurz||'')}<br>Bewerb am<br>${deDate(m.datum)}</div>
    <div class="db-k">${esc(m.kaliber||'')}</div><img class="db-img" src="${IMG.pist1}">`);
@@ -1134,7 +1149,7 @@ function printErgDialog(m){
 }
 function urkunde(m, e){
   const s0 = settings();
-  return pg(`<div class="uk"><div class="hd"><img src="${IMG.logo}"><span class="u">URKUNDE</span><img src="${IMG.logo}"></div>
+  return pg(`<div class="uk"><div class="hd"><img src="${logoSrc('urk')}"><span class="u">URKUNDE</span><img src="${logoSrc('urk')}"></div>
     <div class="nm">${esc(e.s.nach)} ${esc(e.s.vor)}</div>
     <div class="l1">belegte beim 25m ${PROG[m.prog].name} FFWGK<br>Bewerb der ${esc(s0.urk[e.kl]||e.kl)}</div>
     <div class="l2">am ${deDate(m.datum)} des SSV-KELLERBERG den</div>
@@ -1144,7 +1159,7 @@ function urkunde(m, e){
 function sqShort(s){ const v = /vorschie/i.test(s.squad||'') ? ' Vorsch.' : ''; return (s.sqDatum ? s.sqDatum.slice(0,6)+' ' : '') + (s.sqStart||'') + (s.sqEnde?'–'+s.sqEnde:'') + v; }
 function teilnehmerListe(m, kind){
   const sh = shootersOf(m.id);
-  const head = (t) => `<div class="ll-h"><img src="${IMG.logo}"><div>${esc(m.name)}<div style="font-size:11pt;font-weight:400">${t}</div></div><div class="s">${longDate(m.datum,true)}<br>${PROG[m.prog].name}</div></div>`;
+  const head = (t) => `<div class="ll-h"><img src="${logoSrc('list')}"><div>${esc(m.name)}<div style="font-size:11pt;font-weight:400">${t}</div></div><div class="s">${longDate(m.datum,true)}<br>${PROG[m.prog].name}</div></div>`;
   let pages = [], cur = [], lines = 0; const cap = 44;
   if(kind === 'alpha'){
     const l = sh.slice().sort((a,b)=>coll.compare(a.nach,b.nach)||coll.compare(a.vor,b.vor));
@@ -1173,7 +1188,7 @@ function hallenblatt(m){
     for(let dg=1; dg<=dgN; dg++){ const r = resultOf(s.id,dg)||{}; const e = ev.dgs.find(x=>x.dg===dg);
       ['p','d'].forEach((k,ki)=>{ const a = r[k]||[]; t += `<tr ${dg%2===0?'style="background:#e8e8e8"':''}><td class="l">${k==='p'?P.pT:P.dT}</td>${Array.from({length:P.n},(_,i)=>`<td>${a[i]==null?'':a[i]}</td>`).join('')}<td>${filled(a)?sum(a):''}</td>${ki===0?`<td rowspan="2"><b>${e?e.tot:''}</b></td>`:''}</tr>`; }); }
     return `<div class="hb"><div class="h"><span>Stand ${esc(s.stand||'–')}</span><span>${esc(s.nach)} ${esc(s.vor)}</span><span>${klOf(s,m)}</span><span class="s">${ev.best?'Max '+ev.tot:''}</span></div><div style="font-size:8pt">${esc(s.verein)}</div>${t}</table></div>`; };
-  return pg(`<div class="ll-h"><img src="${IMG.logo}"><div>${esc(m.name)}<div style="font-size:11pt;font-weight:400">${hSel.h==='-'?'ohne Halle':'Halle '+hSel.h} · ${esc(q.label)}</div></div><div class="s">${longDate(m.datum,true)}<br>${P.name}</div></div>
+  return pg(`<div class="ll-h"><img src="${logoSrc('list')}"><div>${esc(m.name)}<div style="font-size:11pt;font-weight:400">${hSel.h==='-'?'ohne Halle':'Halle '+hSel.h} · ${esc(q.label)}</div></div><div class="s">${longDate(m.datum,true)}<br>${P.name}</div></div>
     <div class="hb-grid">${list.map(card).join('')}</div><div class="el-foot"><span>Standaufsicht: ______________________</span><span class="r">Unterschrift</span></div>`);
 }
 function jwPrint(){
@@ -1203,6 +1218,7 @@ document.addEventListener('click', async ev => {
     case 'editMatch': openModal(matchForm(get(el.dataset.id))); break;
     case 'openMatch': LOCAL.cur = el.dataset.id; saveLocal(); go('teilnehmer'); break;
     case 'closeModal': closeModal(); break;
+    case 'delLogo': { if(!confirm('Eigenes Bild entfernen?')) break; put({id:'logoimg', t:'cfg', data:''}); const s0 = settings(); ['app','list','urk'].forEach(k => { if(s0['logo_'+k] === 'custom') delete s0['logo_'+k]; }); put(s0); render(); break; }
     case 'kmdRun': kmd.run = !kmd.run; kmd.i = 0; kmd.stop = false; if(kmd.t){ clearInterval(kmd.t); kmd.t = null; } render(); break;
     case 'kmdNext': kmdGo(1); break;
     case 'kmdBack': kmdGo(-1); break;
@@ -1342,6 +1358,9 @@ document.addEventListener('change', async ev => {
     case 'setKlMerge': { const s0 = settings(); s0.klMerge = Object.assign({}, s0.klMerge||{}, {[el.dataset.k]: el.value}); put(s0); render(); break; }
     case 'setJw': { const mm = get(el.dataset.id); put(Object.assign({}, mm, {jw: el.checked})); toast(el.checked ? `„${mm.name}“ zählt zur Jahreswertung` : `„${mm.name}“ zählt nicht zur Jahreswertung`, 3000); render(); break; }
     case 'setTie': { const s0 = settings(); s0.tie = el.value; put(s0); render(); break; }
+    case 'setLogo': { const s0 = settings(); s0['logo_'+el.dataset.k] = el.value; put(s0); render(); break; }
+    case 'loadLogo': { const f = el.files && el.files[0]; if(!f) break;
+      try{ const data = await scaleImage(f, 600); put({id:'logoimg', t:'cfg', data}); toast('Eigenes Bild gespeichert – jetzt oben auswählen'); render(); }catch(e){ toast('Fehler: ' + e.message, 6000); } break; }
     case 'setHeim': { const s0 = settings(); s0.heim = el.value.trim() || 'kellerberg|ssvk'; put(s0); break; }
     case 'moveSq': { if(!el.value) break; const q = squadsOf(m.id).find(o=>o.key===el.value);
       const n = moveToSquad(sh, el.value);

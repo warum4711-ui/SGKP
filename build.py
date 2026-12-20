@@ -7,7 +7,7 @@ def b64(f): return ('data:image/png;base64,' if f.endswith('.png') else 'data:im
 s = rd('shell.html')
 for k, v in [('__CSS__', rd('app.css')), ('__XLSX__', rd('vendor', 'xlsx.mini.min.js')), ('__QR__', rd('vendor', 'qrcode.js')), ('__APP__', rd('app.js'))]:
     s = s.replace(k, v.replace('</script', '<\\/script'), 1)
-for k, f in [('__ICON__', 'appicon.png'), ('__LOGO__', 'logo.jpg'), ('__P1__', 'pistole_deck.jpg'), ('__P2__', 'pistole_urk.jpg'), ('__SIG__', 'unterschrift.jpg')]:
+for k, f in [('__ICON__', 'appicon.png'), ('__VORST__', 'vorstand.jpg'), ('__LOGO__', 'logo.jpg'), ('__P1__', 'pistole_deck.jpg'), ('__P2__', 'pistole_urk.jpg'), ('__SIG__', 'unterschrift.jpg')]:
     s = s.replace(k, b64(f))
 import glob, json
 pages = [('data:image/png;base64,' if f.endswith('.png') else 'data:image/jpeg;base64,') + base64.b64encode(open(f,'rb').read()).decode() for f in sorted(glob.glob(os.path.join(R,'rules','p-*.*')))]

@@ -3,7 +3,7 @@
 html,body{margin:0;padding:0;background:var(--bg);color:var(--txt);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
 button,input,select,textarea{font:inherit}
 header.top{position:sticky;top:0;z-index:20;background:var(--navy);color:#fff;display:flex;align-items:center;gap:10px;padding:6px 10px;flex-wrap:wrap}
-header.top img{width:36px;height:36px;border-radius:7px}
+header.top img{width:36px;height:36px;border-radius:7px;object-fit:contain;background:#fff}
 header.top .ttl{font-weight:700;font-size:17px;white-space:nowrap}
 header.top .match{opacity:.85;font-size:13px;max-width:40vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 header.top .sp{flex:1}
@@ -104,7 +104,7 @@ table.el td.mx small{font-weight:400;font-size:7pt;margin-left:1mm}
 .sig{display:block;margin:4mm auto 0;width:150mm}
 /* Deckblatt */
 .db-head{display:flex;align-items:center;gap:6mm}
-.db-head img{width:38mm;height:38mm}
+.db-head img{height:38mm;width:auto;max-width:60mm;object-fit:contain}
 .db-word{font-family:"Arial Black","Segoe UI Black",Impact,sans-serif;font-style:italic;font-size:34pt;letter-spacing:.5mm;background:linear-gradient(180deg,#ffd600 0%,#ffb000 55%,#ff8a00 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-stroke:.5mm #3b2a9a;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .db-adr{display:flex;font-family:"Times New Roman",serif;font-size:9pt;border-bottom:.3mm solid #000;padding-bottom:1mm;margin-top:1mm}
 .db-adr .a{margin-left:auto}
@@ -123,7 +123,7 @@ table.el td.mx small{font-weight:400;font-size:7pt;margin-left:1mm}
 /* Urkunde */
 .uk{font-family:Tahoma,"Segoe UI",Verdana,sans-serif;text-align:center}
 .uk .hd{display:flex;align-items:center;justify-content:space-between;margin-top:6mm}
-.uk .hd img{width:21mm;height:21mm;border-radius:50%}
+.uk .hd img{height:21mm;width:auto;max-width:32mm;object-fit:contain}
 .uk .hd .u{font-family:"Copperplate Gothic Bold","Copperplate","Felix Titling","Trajan Pro",Georgia,serif;font-size:34pt;letter-spacing:7mm;padding-left:7mm}
 .uk .nm{font-size:24pt;font-weight:700;margin-top:12mm}
 .uk .l1{font-size:15pt;font-weight:700;margin-top:6mm;line-height:1.35}
@@ -137,7 +137,7 @@ table.el td.mx small{font-weight:400;font-size:7pt;margin-left:1mm}
 .uk .sg img{width:100%}
 /* Listen */
 .ll-h{font-size:16pt;font-weight:700;color:#000;border-bottom:.4mm solid #000;padding-bottom:1mm;display:flex;align-items:center;gap:4mm}
-.ll-h img{width:13mm;height:13mm}
+.ll-h img{height:13mm;width:auto;max-width:22mm;object-fit:contain}
 .ll-h .s{font-size:10pt;font-weight:400;margin-left:auto;text-align:right}
 table.ll{border-collapse:collapse;width:100%;font-size:10pt;margin-top:3mm}
 table.ll th{text-align:left;border-bottom:.3mm solid #000;padding:1mm}
@@ -233,3 +233,5 @@ table.el tr:nth-child(even):not([style*="background"]) td,table.ll tr:nth-child(
 table.kp td{vertical-align:top;font-size:9.5pt;padding:1.3mm 1.5mm;line-height:1.25}
 table.kp{table-layout:fixed;width:100%}
 table.kp td,table.kp th{white-space:normal !important;overflow:visible}
+
+.logosel{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-end}.logosel .f img{display:block;height:54px;max-width:110px;object-fit:contain;margin-top:6px;background:#fff;border:1px solid #dde;border-radius:6px;padding:3px}
